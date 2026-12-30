@@ -3,6 +3,7 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import *
 from PySide6.QtGui import *
 from desktop_service import desktop, projects, path, root, DB, export, fmt
+import workbench
 from files import fields
 from dashboard import Overview
 from graph_view import Graph
@@ -36,6 +37,11 @@ class Grid(QAbstractTableModel):
         super().__init__()
         self.rows = rows
         self.keys = fields(rows)
+        if {"判断", "关键词", "H1", "Title", "正文"} <= set(self.keys):
+            lead = "关键词 判断 页面类型 Title H1 正文 Meta ALT 类别 优先级 域名 URL".split()
+            self.keys = [k for k in lead if k in self.keys] + [
+                k for k in self.keys if k not in lead
+            ]
 
     def rowCount(self, p=QModelIndex()):
         return 0 if p.isValid() else len(self.rows)
@@ -48,9 +54,57 @@ class Grid(QAbstractTableModel):
             return self.keys[i] if o == Qt.Horizontal else i + 1
 
     def data(self, i, role):
+        if i.isValid() and role == Qt.UserRole:
+            v = self.rows[i.row()].get(self.keys[i.column()])
+            return v if isinstance(v, (int, float)) else fmt(v)
+        if (
+            i.isValid()
+            and role == Qt.ForegroundRole
+            and self.keys[i.column()] in ("判断", "主词判断", "优先级", "状态")
+        ):
+            value = self.rows[i.row()].get(self.keys[i.column()])
+            if value in (
+                "未精确命中",
+                "P0",
+                "失败",
+                "HTTP 404",
+                "未覆盖",
+                "跳转到其他页",
+            ):
+                return QColor("#fb7988" if getattr(self, "dark", False) else "#bf2237")
+            if value in ("标题与正文命中", "已测", "完成", "精确覆盖"):
+                return QColor("#5bd3b5" if getattr(self, "dark", False) else "#05745f")
+        if i.isValid() and role == Qt.ToolTipRole:
+            return " " + fmt(self.rows[i.row()].get(self.keys[i.column()]))[:2000]
+        if (
+            i.isValid()
+            and role == Qt.TextAlignmentRole
+            and isinstance(self.rows[i.row()].get(self.keys[i.column()]), (int, float))
+        ):
+            return Qt.AlignRight | Qt.AlignVCenter
         if i.isValid() and role == Qt.DisplayRole:
             v = self.rows[i.row()].get(self.keys[i.column()])
+            if (
+                self.keys[i.column()].endswith("覆盖率")
+                and ("日期" in self.keys or "页面数" in self.keys)
+                and "主词命中" in self.keys
+                and v is not None
+            ):
+                return f"{v:.1f}%"
             return v if isinstance(v, (int, float)) else fmt(v)[:250]
+
+
+class ProjectFilter(QSortFilterProxyModel):
+    def filterAcceptsRow(self, row, parent):
+        model = self.sourceModel()
+        if model and row < len(model.rows):
+            for key, widget in self.parent().archive_filters.items():
+                if (
+                    widget.currentIndex() > 0
+                    and str(model.rows[row].get(key, "")) != widget.currentText()
+                ):
+                    return False
+        return super().filterAcceptsRow(row, parent)
 
 
 class Window(QMainWindow):
@@ -64,27 +118,48 @@ class Window(QMainWindow):
         w = QWidget()
         self.setCentralWidget(w)
         layout = QVBoxLayout(w)
-        bar = QHBoxLayout()
-        layout.addLayout(bar)
+        layout.setSpacing(0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        toolbar = QWidget()
+        toolbar.setObjectName("crawlBar")
+        toolbar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        layout.addWidget(toolbar)
+        bar = QHBoxLayout(toolbar)
+        bar.setContentsMargins(8, 6, 8, 6)
+        bar.setSpacing(5)
+        bar.addWidget(QLabel("SEO  /  AUDITOR  "))
+        self.buttons = {}
         self.project = QComboBox()
         self.project.addItems(sorted(set(projects() + ["default"])))
+        if "--project" in sys.argv:
+            pos = sys.argv.index("--project") + 1
+            if pos < len(sys.argv) and self.project.findText(sys.argv[pos]) >= 0:
+                self.project.setCurrentText(sys.argv[pos])
+        self.project.setMaximumWidth(235)
+        self.project.setMinimumContentsLength(12)
+        self.project.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.project.setMinimumWidth(211)
         bar.addWidget(self.project)
         self.url = QLineEdit()
         self.url.setPlaceholderText("https://  输入网址，多个地址用空格分隔")
         bar.addWidget(self.url, 1)
         for label, fn in [
             ("开始抓取", self.crawl),
-            ("暂停 / 继续", self.pause),
+            ("暂停", self.pause),
             ("停止", self.stop),
             ("映射关键词", self.map),
             ("刷新", lambda: self.load()),
             ("导出", self.save),
         ]:
             b = QPushButton(label)
+            self.buttons[label] = b
             b.clicked.connect(fn)
             bar.addWidget(b)
             if label == "开始抓取":
-                b.setStyleSheet("background:#007d74;color:white")
+                b.setObjectName("start")
+                b.setText("▶  开始抓取")
         for group, items in [
             (
                 "项目",
@@ -186,27 +261,50 @@ class Window(QMainWindow):
         self.settings = QSettings(str(root / "layout.ini"), QSettings.IniFormat)
         self.view_name = ""
         split = self.split = QSplitter()
-        layout.addWidget(split)
+        layout.addWidget(split, 1)
         self.nav = QListWidget()
-        split.addWidget(self.nav)
+        self.nav.hide()
+        self.deck = QSplitter(Qt.Vertical)
+        split.addWidget(self.deck)
         mid = QWidget()
         box = QVBoxLayout(mid)
-        split.addWidget(mid)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.deck.addWidget(mid)
+        workbench.setup(self, box, split)
         self.heading = QLabel("项目概览")
-        self.heading.setStyleSheet("font-size:21px;font-weight:600")
-        box.addWidget(self.heading)
+        self.heading.setObjectName("heading")
+        self.heading.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.overview = Overview(self.drill)
-        box.addWidget(self.overview)
         self.find = QLineEdit()
         self.find.setPlaceholderText("筛选当前表格的所有列")
-        box.addWidget(self.find)
-        self.proxy = QSortFilterProxyModel()
+        filters = QHBoxLayout()
+        box.addLayout(filters)
+        filters.setContentsMargins(3, 4, 5, 4)
+        filters.setSpacing(4)
+        filters.addWidget(self.heading)
+        filters.addStretch()
+        self.find.setClearButtonEnabled(True)
+        QShortcut(QKeySequence.Find, self, activated=self.find.setFocus)
+        self.find.setMaximumWidth(340)
+        self.archive_filters = {}
+        for key in ("域名", "页面类型", "优先级", "类别"):
+            widget = QComboBox()
+            widget.hide()
+            self.archive_filters[key] = widget
+            filters.addWidget(widget)
+            widget.currentIndexChanged.connect(self.filter_archive)
+        filters.addWidget(self.find, 1)
+        self.proxy = ProjectFilter(self)
+        self.proxy.setSortRole(Qt.UserRole)
         self.proxy.setFilterKeyColumn(-1)
         self.proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
         self.find.textChanged.connect(self.proxy.setFilterFixedString)
+        self.find.textChanged.connect(self.filter_count)
         self.table = QTableView()
-        box.addWidget(self.table)
+        box.addWidget(self.table, 1)
         self.table.setModel(self.proxy)
+        self.table.doubleClicked.connect(self.type_details)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.row_menu)
         header = self.table.horizontalHeader()
@@ -216,20 +314,46 @@ class Window(QMainWindow):
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(-1, Qt.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setAlternatingRowColors(True)
-        self.table.setShowGrid(False)
-        self.table.horizontalHeader().setDefaultSectionSize(160)
-        self.table.verticalHeader().setDefaultSectionSize(35)
+        workbench.compact(self.table)
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
-        self.detail.setPlaceholderText("选中记录查看证据")
-        split.addWidget(self.detail)
-        split.setSizes([175, 850, 325])
+        self.detail.setPlaceholderText("选中记录查看 JSON")
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setMaximumHeight(85)
         self.log.setMaximumBlockCount(150)
-        layout.addWidget(self.log)
+        self.bottom = QTabWidget()
+        self.bottom.setDocumentMode(True)
+        self.props = QTableView()
+        workbench.compact(self.props)
+        self.props.verticalHeader().hide()
+        self.props.horizontalHeader().setStretchLastSection(True)
+        self.props.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.bottom.addTab(self.props, "行详情")
+        self.bottom.addTab(self.detail, "原始 JSON")
+        self.bottom.addTab(self.overview, "分布图")
+        self.bottom.addTab(self.log, "运行日志")
+        self.deck.addWidget(self.bottom)
+        self.deck.setSizes([560, 160])
+        self.deck.setStretchFactor(0, 1)
+        self.deck.setCollapsible(0, False)
+        split.setSizes([1090, 250])
+        split.setStretchFactor(0, 1)
+        split.setCollapsible(0, False)
+        self.progress = QProgressBar()
+        self.progress.setFixedSize(115, 5)
+        self.progress.setTextVisible(False)
+        self.statusBar().addPermanentWidget(self.progress)
+        for label, pane, index in [
+            ("详情 F6", self.deck, 1),
+            ("分组 F7", self.split, 1),
+        ]:
+            b = QToolButton()
+            b.setText(label)
+            b.setShortcut(label[-2:])
+            b.clicked.connect(
+                lambda checked=False, p=pane, j=index: self.toggle_pane(p, j)
+            )
+            self.statusBar().addPermanentWidget(b)
         self.table.selectionModel().currentChanged.connect(self.inspect)
         self.nav.currentTextChanged.connect(self.display)
         self.project.currentTextChanged.connect(self.switch_project)
@@ -237,9 +361,12 @@ class Window(QMainWindow):
         self.dark = not self.settings.value("dark", False, type=bool)
         if self.settings.contains("geometry"):
             self.restoreGeometry(self.settings.value("geometry"))
-        if self.settings.contains("split"):
-            self.split.restoreState(self.settings.value("split"))
+        if self.settings.contains("dense/split"):
+            self.split.restoreState(self.settings.value("dense/split"))
+        if self.settings.contains("dense/deck"):
+            self.deck.restoreState(self.settings.value("dense/deck"))
         self.theme()
+        self.controls(False)
         self.load()
 
     def row_menu(self, position):
@@ -288,10 +415,11 @@ class Window(QMainWindow):
     def store_columns(self):
         if self.view_name and self.grid.keys:
             self.settings.setValue(
-                "headers/" + self.view_name, self.table.horizontalHeader().saveState()
+                "dense/headers/" + self.view_name,
+                self.table.horizontalHeader().saveState(),
             )
             self.settings.setValue(
-                "schema/" + self.view_name, json.dumps(self.grid.keys)
+                "dense/schema/" + self.view_name, json.dumps(self.grid.keys)
             )
 
     def switch_project(self, name):
@@ -302,19 +430,29 @@ class Window(QMainWindow):
 
     def theme(self):
         self.dark = not self.dark
-        bg, fg, panel, alt = (
-            ("#111c2c", "#e7eff6", "#1e3044", "#20394a")
-            if self.dark
-            else ("#f1f5f9", "#19344e", "#ffffff", "#f4f8fb")
+        if hasattr(self, "grid"):
+            self.grid.dark = self.dark
+        workbench.paint(self)
+
+    def toggle_pane(self, pane, index):
+        sizes = pane.sizes()
+        pane.setSizes(
+            [sum(sizes), 0] if sizes[index] else [max(100, sum(sizes) - 235), 235]
         )
-        self.setStyleSheet(
-            f'QWidget{{font:14px "Microsoft YaHei UI";color:{fg};background:{bg}}}QListWidget,QPlainTextEdit,QTableView,QLineEdit,QPushButton,QComboBox,QHeaderView::section{{background:{panel};border:1px solid #879fb548;border-radius:5px;padding:7px;alternate-background-color:{alt}}}QListWidget{{background:#132d47;color:#d4e6f5}}QListWidget::item{{padding:8px}}QListWidget::item:selected,QPushButton:hover,QMenu::item:selected{{background:#087e78;color:white}}QTableView{{selection-background-color:#12766f;selection-color:white}}'
-        )
+
+    def controls(self, running):
+        for key, button in self.buttons.items():
+            button.setEnabled(running if key in ("暂停", "停止") else not running)
+        self.buttons["暂停"].setText("暂停")
+        self.progress.setRange(0, 0 if running else 1)
+        if not running:
+            self.progress.setValue(1)
 
     def start(self, fn):
         if self.busy:
             return
         self.busy = True
+        self.controls(True)
         self.project.setDisabled(True)
         self.menuBar().setDisabled(True)
         self.statusBar().showMessage("正在处理…")
@@ -327,6 +465,7 @@ class Window(QMainWindow):
 
     def finish(self):
         self.busy = False
+        self.controls(False)
         self.project.setEnabled(True)
         self.menuBar().setEnabled(True)
 
@@ -350,6 +489,28 @@ class Window(QMainWindow):
                 self.nav.addItem(name)
             self.nav.setCurrentItem(self.nav.findItems(name, Qt.MatchExactly)[0])
             self.display(name)
+            return
+        if "实测概览" in data and not data.get("页面清单"):
+            end = list(data).index("实测页面原文") + 1
+            visible = list(data)[:end] + [
+                "关键词映射",
+                "优化任务",
+                "项目配置",
+                "人工规则",
+                "后台任务",
+            ]
+        else:
+            visible = list(data)
+        if [self.nav.item(i).text() for i in range(self.nav.count())] != visible and (
+            "实测概览" in data
+        ):
+            previous = self.nav.currentItem().text() if self.nav.currentItem() else ""
+            self.data = data
+            self.nav.clear()
+            self.nav.addItems(visible)
+            self.nav.setCurrentRow(
+                visible.index(previous) if previous in visible else 0
+            )
             return
         for i in reversed(range(self.nav.count())):
             if self.nav.item(i).text() not in data:
@@ -389,28 +550,96 @@ class Window(QMainWindow):
 
         self.start(work)
 
+    def type_details(self, index):
+        if self.view_name == "实测页面类型" and index.isValid():
+            self.drill(
+                "实测页面",
+                self.grid.rows[self.proxy.mapToSource(index).row()]["页面类型"],
+            )
+
     def drill(self, name, value):
         items = self.nav.findItems(name, Qt.MatchExactly)
         if items:
+            chart = (
+                self.overview.selector.currentText()
+                if self.view_name == "实测概览"
+                else ""
+            )
             self.nav.setCurrentItem(items[0])
-            self.find.setText(value)
+            if (
+                name == "实测页面"
+                and self.archive_filters["页面类型"].findText(value) > 0
+            ):
+                self.archive_filters["页面类型"].setCurrentText(value)
+            elif (
+                chart.endswith("覆盖率")
+                and self.archive_filters["域名"].findText(value) > 0
+            ):
+                self.archive_filters["域名"].setCurrentText(value)
+                self.archive_filters["类别"].setCurrentText(
+                    "主词" if "主词" in chart else "次词"
+                )
+            else:
+                self.find.setText(value)
+
+    def filter_archive(self, *args):
+        self.proxy.invalidateFilter()
+        self.filter_count()
+
+    def filter_count(self, *args):
+        if self.view_name in ("概览", "实测概览"):
+            return
+        if self.view_name and self.view_name in self.data:
+            self.heading.setText(
+                self.view_name + "   ·   " + str(self.proxy.rowCount()) + " 条"
+            )
 
     def display(self, name):
-        self.overview.setVisible(name == "概览")
-        if name == "概览":
-            self.overview.refresh(self.data)
+        summary = name in ("概览", "实测概览")
+        workbench.sync(self, name)
+        self.properties = Grid([])
+        self.props.setModel(self.properties)
+        self.bottom.setTabVisible(2, summary)
+        if summary:
+            self.overview.refresh(self.data, name == "实测概览")
+            self.bottom.setCurrentIndex(2)
+        elif self.bottom.currentIndex() != 1:
+            self.bottom.setCurrentIndex(0)
         self.find.clear()
         self.detail.clear()
+        self.table.sortByColumn(-1, Qt.AscendingOrder)
         self.store_columns()
         self.view_name = name
         self.grid = Grid(self.data.get(name, []))
+        self.grid.dark = self.dark
+        for key, widget in self.archive_filters.items():
+            widget.blockSignals(True)
+            widget.clear()
+            if "实测概览" in self.data and key in self.grid.keys and name != "实测概览":
+                widget.addItem("全部" + key)
+                widget.addItems(
+                    sorted({str(r[key]) for r in self.grid.rows if r.get(key)})
+                )
+            widget.setVisible(widget.count() > 1)
+            widget.blockSignals(False)
         self.proxy.setSourceModel(self.grid)
         self.heading.setText(name + "   ·   " + str(len(self.grid.rows)) + " 条")
         if self.grid.keys:
-            self.table.setColumnWidth(0, 340 if self.grid.keys[0] == "URL" else 190)
-            if self.settings.value("schema/" + name, "") == json.dumps(self.grid.keys):
+            for j, k in enumerate(self.grid.keys):
+                self.table.setColumnWidth(j, workbench.width(k))
+            if name == "实测页面类型":
+                self.heading.setText("实测页面类型 · 仅统计可测页面 · 双击查看明细")
+            if name == "实测概览":
+                self.heading.setText(
+                    "实测概览  ·  " + self.grid.rows[0]["日期"] + "  ·  仅统计可测词条"
+                )
+            if name == "概览" and "实测概览" in self.data:
+                self.heading.setText("后续抓取概览 · 历史结果请看实测概览")
+            if self.settings.value("dense/schema/" + name, "") == json.dumps(
+                self.grid.keys
+            ):
                 self.table.horizontalHeader().restoreState(
-                    self.settings.value("headers/" + name)
+                    self.settings.value("dense/headers/" + name)
                 )
             else:
                 for i in range(len(self.grid.keys)):
@@ -422,6 +651,18 @@ class Window(QMainWindow):
         if not i.isValid():
             return
         x = self.grid.rows[self.proxy.mapToSource(i).row()]
+        priority = ["关键词", "判断", "URL", "证据", "标题", "一级标题", "建议", "问题"]
+        self.properties = Grid(
+            [
+                dict(字段=k, 内容=fmt(x[k]))
+                for k in dict.fromkeys(priority + list(x))
+                if k in x
+            ]
+        )
+        self.props.setModel(self.properties)
+        self.props.setColumnWidth(0, 134)
+        if self.bottom.currentIndex() == 2:
+            self.bottom.setCurrentIndex(0)
         self.detail.setPlainText(json.dumps(x, ensure_ascii=False, indent=2))
         self.detail.setExtraSelections([])
         if x.get("关键词"):
@@ -486,6 +727,7 @@ class Window(QMainWindow):
         if self.busy:
             g = self.worker.gate
             g.clear() if g.is_set() else g.set()
+            self.buttons["暂停"].setText("暂停" if g.is_set() else "继续")
 
     def stop(self):
         if self.busy:
@@ -500,8 +742,9 @@ class Window(QMainWindow):
             return
         self.store_columns()
         self.settings.setValue("geometry", self.saveGeometry())
-        self.settings.setValue("split", self.split.saveState())
+        self.settings.setValue("dense/split", self.split.saveState())
         self.settings.setValue("dark", self.dark)
+        self.settings.setValue("dense/deck", self.deck.saveState())
         self.settings.sync()
 
     def map(self):

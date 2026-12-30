@@ -49,7 +49,7 @@ class Bars(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(165)
+        self.setMinimumHeight(88)
         self.items = []
         self.hit = []
         self.setMouseTracking(True)
@@ -93,7 +93,7 @@ class Bars(QWidget):
                     QRectF(left, y + step * 0.28, span, step * 0.44), 4, 4
                 )
                 painter.setBrush(
-                    QColor("#d88a42" if self.target == "技术问题" else "#119c91")
+                    QColor("#d88a42" if self.target == "技术问题" else "#cf3044")
                 )
                 if value:
                     painter.drawRoundedRect(
@@ -138,11 +138,16 @@ class Overview(QWidget):
         self.chart.selected.connect(callback)
         self.selector.currentTextChanged.connect(self.select)
         self.setMaximumHeight(245)
-        self.hide()
+        self.setMinimumHeight(122)
 
-    def refresh(self, data):
-        self.charts = charts(data)
-        if not self.selector.count():
+    def refresh(self, data, archive=False):
+        from audit_archive import archive_charts
+
+        self.charts = archive_charts(data) if archive else charts(data)
+        if list(self.charts) != [
+            self.selector.itemText(i) for i in range(self.selector.count())
+        ]:
+            self.selector.clear()
             self.selector.addItems(list(self.charts))
         self.select(self.selector.currentText())
 

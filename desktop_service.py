@@ -93,4 +93,6 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
         data["后台任务"] = jobs.query("list", Input(project=project))
         data["项目配置"] = [c]
         data["人工规则"] = [db.get("人工", {})]
-        return data
+        from audit_archive import views
+
+        return {**views(db), **data}

@@ -1,0 +1,257 @@
+from PySide6.QtWidgets import *
+from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtGui import QColor, QBrush
+
+GROUPS = [
+    (
+        "实测数据",
+        "实测概览 实测页面 P0优先 核心规划 实测主词 实测次词 实测全部词条 实测页面原文",
+    ),
+    (
+        "匹配与异常",
+        "核心主词缺口 核心次词缺口 精确匹配缺口 仅变体命中 同站其他页命中 未测页面 实测索引提示",
+    ),
+    ("页面分类", "实测页面类型 分类待确认 页面类型统计"),
+    ("网站抓取", "概览 页面清单 抓取队列 内容区域 历史记录 历史对比"),
+    (
+        "关键词",
+        "关键词映射 关键词分布 覆盖率 缺失词 匹配证据 候选关键词 映射检查 匹配复核记录 堆砌线索 蚕食线索 语义分析 语义匹配",
+    ),
+    (
+        "内容分析",
+        "审计评分 评分明细 内容质量 搜索意图 内容缺口 主题集群 近似正文 重复内容 主题关系 主题架构",
+    ),
+    ("技术审计", "技术问题 索引检查 语言关系 结构化数据 结构化校验"),
+    ("链接结构", "网站架构 链接 内链问题 内链建议"),
+    (
+        "搜索表现",
+        "搜索表现 GSC GSC导入 搜索接口数据 Google索引 查询表现 排名切换 SERP SERP分布 竞品 竞品对比",
+    ),
+    (
+        "任务与设置",
+        "关键词规划 优化机会 优化任务 AI建议 后台任务 模型管理 项目配置 人工规则",
+    ),
+]
+
+
+def grouping(name):
+    for title, names in GROUPS:
+        if name.replace(" ", "") in names.split():
+            return title
+    if "GSC" in name or "查询" in name:
+        return "搜索表现"
+    if "任务" in name:
+        return "任务与设置"
+    if "历史" in name or "比较" in name:
+        return "网站抓取"
+    return "其他"
+
+
+def setup(win, box, split):
+    win.tabs = QTabBar()
+    win.tabs.setExpanding(False)
+    win.tabs.setUsesScrollButtons(True)
+    win.tabs.setDrawBase(False)
+    box.addWidget(win.tabs)
+    win.tabs.currentChanged.connect(
+        lambda i: choose(win, win.tabs.tabData(i)) if i >= 0 else None
+    )
+    panel = QWidget()
+    right = QVBoxLayout(panel)
+    right.setSpacing(0)
+    right.setContentsMargins(0, 0, 0, 0)
+    win.tree = QTreeWidget()
+    win.tree.setHeaderLabels(["功能概览", "记录数"])
+    win.tree.header().setFixedHeight(26)
+    win.tree.setIndentation(13)
+    win.tree.setUniformRowHeights(True)
+    win.tree.header().setStretchLastSection(False)
+    win.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+    win.tree.setColumnWidth(1, 57)
+    win.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    win.tree.setExpandsOnDoubleClick(False)
+    right.addWidget(win.tree)
+    split.addWidget(panel)
+    win.tree.itemClicked.connect(
+        lambda item, col: (
+            item.setExpanded(not item.isExpanded()) if item.parent() is None else None
+        )
+    )
+    win.tree.currentItemChanged.connect(
+        lambda item, old: choose(win, item.text(0)) if item and item.parent() else None
+    )
+    win.tree_items = {}
+    win.catalog = None
+
+
+def choose(win, name):
+    if not name:
+        return
+    matches = win.nav.findItems(name, Qt.MatchExactly)
+    if matches:
+        win.nav.setCurrentItem(matches[0])
+
+
+def sync(win, name):
+    with QSignalBlocker(win.tree), QSignalBlocker(win.tabs):
+        entries = [
+            (win.nav.item(i).text(), len(win.data.get(win.nav.item(i).text(), [])))
+            for i in range(win.nav.count())
+        ]
+        if not name:
+            return
+        if entries != win.catalog:
+            win.catalog = entries
+            win.tree.clear()
+            win.tree_items = {}
+            groups = {}
+            for title, count in entries:
+                groups.setdefault(grouping(title), []).append((title, count))
+            for key in [k for k, _ in GROUPS] + ["其他"]:
+                if key not in groups:
+                    continue
+                root = QTreeWidgetItem(win.tree, [key, ""])
+                font = root.font(0)
+                font.setBold(True)
+                root.setFont(0, font)
+                for title, count in groups[key]:
+                    it = QTreeWidgetItem(root, [title, format(count, ",")])
+                    it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+                    it.setToolTip(0, title)
+                    if (
+                        title
+                        in (
+                            "未测页面",
+                            "技术问题",
+                            "核心主词缺口",
+                            "核心次词缺口",
+                            "内链问题",
+                        )
+                        and count
+                    ):
+                        it.setForeground(1, QBrush(QColor("#ef4654")))
+                    win.tree_items[title] = it
+                root.setExpanded(True)
+        if name in win.tree_items:
+            child = win.tree_items[name]
+            win.tree.setCurrentItem(child)
+            child.parent().setExpanded(True)
+            win.tree.scrollToItem(child)
+            parent = child.parent()
+            names = [parent.child(i).text(0) for i in range(parent.childCount())]
+            if names != [win.tabs.tabData(i) for i in range(win.tabs.count())]:
+                while win.tabs.count():
+                    win.tabs.removeTab(0)
+                for title in names:
+                    idx = win.tabs.addTab(title)
+                    win.tabs.setTabData(idx, title)
+            win.tabs.setCurrentIndex(names.index(name))
+
+
+def compact(table):
+    table.setAlternatingRowColors(True)
+    table.setShowGrid(True)
+    table.setWordWrap(False)
+    table.verticalHeader().setMinimumSectionSize(18)
+    table.verticalHeader().setDefaultSectionSize(22)
+    table.horizontalHeader().setMinimumSectionSize(36)
+    table.horizontalHeader().setDefaultSectionSize(116)
+    table.horizontalHeader().setFixedHeight(25)
+    table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+
+
+def width(key):
+    if key in ("URL", "实测终点", "目标", "同站示例", "页面地址"):
+        return 296
+    if key in (
+        "主词",
+        "关键词",
+        "标题",
+        "证据",
+        "原文",
+        "问题",
+        "建议",
+        "内容",
+        "一级标题",
+    ):
+        return 232
+    if key == "域名":
+        return 183
+    if key in ("判断", "状态", "主词判断"):
+        return 105
+    if key in (
+        "行",
+        "命中",
+        "Title",
+        "H1",
+        "正文",
+        "Meta",
+        "ALT",
+        "类别",
+        "优先级",
+        "HTTP",
+    ):
+        return 62
+    return min(205, max(72, 13 * len(key) + 21))
+
+
+def paint(win):
+    bg, fg, panel, alt, border, head, sel, accent = (
+        (
+            "#1b1e23",
+            "#dfe4ea",
+            "#25292f",
+            "#2a2e35",
+            "#414650",
+            "#333841",
+            "#612737",
+            "#ff7680",
+        )
+        if win.dark
+        else (
+            "#edf0f3",
+            "#232934",
+            "#ffffff",
+            "#f7f9fb",
+            "#dce0e5",
+            "#eef1f4",
+            "#fde3e6",
+            "#bc172e",
+        )
+    )
+    win.setStyleSheet(f"""
+    QWidget{{font:12px "Microsoft YaHei UI";background:{bg};color:{fg}}}
+    QMenuBar,QMenu,QStatusBar{{background:{panel}}}
+    QMenuBar::item{{padding:4px 9px}} QMenu::item{{padding:5px 20px}}
+    QMenuBar::item:selected,QMenu::item:selected{{background:{sel};color:{accent}}}
+    #crawlBar{{background:#262a31;border-top:2px solid #d52c40}}
+    #crawlBar QLabel{{background:transparent;color:white;font-weight:700;font-size:13px}}
+    #crawlBar QPushButton{{background:#383d46;border:1px solid #525761;color:#fff;padding:4px 11px;border-radius:3px}}
+    #crawlBar QPushButton:hover{{background:#505762}}
+    #crawlBar QPushButton#start{{background:#cf2337;border-color:#cf2337;font-weight:bold}}
+    #crawlBar QPushButton#start:hover{{background:#e23045}}
+    #crawlBar QPushButton:disabled{{color:#9298a3;background:#333740;border-color:#424751}}
+    QLineEdit,QComboBox,QPlainTextEdit,QTableView,QTreeView,QListView{{background:{panel};border:1px solid {border};selection-background-color:{sel};selection-color:{fg};alternate-background-color:{alt};gridline-color:{border}}}
+    QLineEdit,QComboBox{{padding:3px 6px;border-radius:2px}}
+    QLineEdit:focus,QComboBox:focus{{border-color:{accent}}}
+    QHeaderView::section{{background:{head};color:{fg};border:none;border-right:1px solid {border};border-bottom:1px solid {border};padding:1px 4px;font-weight:600}}
+    QTreeView::item{{height:23px;padding:0 4px}}
+    QTreeView::item:has-children{{background:{head}}}
+    QTreeView::item:selected,QTreeView::item:hover{{background:{sel};color:{accent}}}
+    QTableView::item{{padding:0 3px}} QTableView::item:selected{{background:{sel};color:{fg}}}
+    QTableView::item:focus{{border:1px solid {accent}}}
+    QTabWidget::pane{{border:0}}
+    QTabBar::tab{{background:{head};color:{fg};border-top:2px solid transparent;border-right:1px solid {border};padding:5px 11px}}
+    QTabBar::tab:selected{{background:{panel};border-top:2px solid #d5233a;color:{accent};font-weight:bold}}
+    QTabBar::tab:hover{{background:{sel}}}
+    QScrollBar:horizontal{{height:12px;background:{head};margin:0}}
+    QScrollBar:vertical{{width:12px;background:{head};margin:0}}
+    QScrollBar::handle{{background:{"#717a89" if win.dark else "#afb8c4"};border-radius:4px;margin:2px;min-width:20px;min-height:20px}}
+    QScrollBar::handle:hover{{background:{accent}}}
+    QScrollBar::add-page,QScrollBar::sub-page{{background:transparent}}
+    QScrollBar::add-line,QScrollBar::sub-line{{height:0;width:0}}
+    QSplitter::handle{{background:{border}}}
+    QLabel#heading{{font-weight:600;padding:0 5px}}
+    QStatusBar{{border-top:1px solid {border}}}
+    QProgressBar{{border:0;background:{border}}} QProgressBar::chunk{{background:#d5233a}}
+    """)

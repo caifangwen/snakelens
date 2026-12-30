@@ -19,6 +19,20 @@ with tempfile.TemporaryDirectory() as d:
     a.processEvents()
     Path("build").mkdir(exist_ok=True)
     assert w.grab().scaledToWidth(1100).save("build/native.png")
+    w.tree.setCurrentItem(w.tree_items["页面清单"])
+    assert w.view_name == "页面清单" and w.table.rowHeight(0) == 22
+    assert w.tabs.tabData(w.tabs.currentIndex()) == "页面清单"
+    w.tabs.setCurrentIndex(0)
+    assert w.view_name == "概览"
+    w.toggle_pane(w.split, 1)
+    assert w.split.sizes()[1] == 0
+    w.toggle_pane(w.split, 1)
+    w.toggle_pane(w.deck, 1)
+    assert w.deck.sizes()[1] == 0
+    w.toggle_pane(w.deck, 1)
+    w.theme()
+    a.processEvents()
+    w.theme()
     from graph_view import Graph
 
     graph = Graph(w, w.data)
