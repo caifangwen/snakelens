@@ -84,18 +84,20 @@ def export(path, data):
     wb.save(path)
 
 
-def read(path):
+def read(path, sheet=None, header_only=False):
     p = Path(path)
     if p.suffix.lower() == ".xlsx":
         w = xl.load_workbook(p, read_only=True, data_only=True)
         try:
-            rows = list(w.active.values)
+            it = (w[sheet] if sheet else w.active).values
+            rows = [next(it, ())] if header_only else list(it)
         finally:
             w.close()
     else:
         with p.open(encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.reader(f))
-    if not rows:
+            it = csv.reader(f)
+            rows = [next(it, ())] if header_only else list(it)
+    if not rows or not rows[0]:
         return []
     if fmt(rows[0][0]).startswith(("https://", "http://")):
         return [{"URL": clean(x[0])} for x in rows if x]
@@ -118,9 +120,56 @@ def read(path):
         }.get(k, k)
         for k in rows[0]
     ]
+    if header_only:
+        return [str(k) for k in keys if k]
     return [
         {k: fmt(x).strip() for k, x in zip(keys, r) if k} for r in rows[1:] if any(r)
     ]
+
+
+KEYWORD_COLUMNS = set(
+    "核心 辅助 次要 规格 问题 商业 采购 交易 分类 型号 属性 服务 行业 应用 信息 长尾 品牌 地域 对比 主词 次词 主关键词 次要关键词 Primary Secondary Commercial Procurement Transactional Category Model Specification Attribute Service Industry Application Informational Question Long-tail Brand".split()
+)
+
+
+def mapped_rows(path, sheet, url_key, selected):
+    from scoring import ALIASES
+
+    for row in read(path, sheet):
+        url = row.get(url_key, "").strip()
+        if not url:
+            continue
+        for key, cat in selected.items():
+            raw = row.get(key, "")
+            if not raw:
+                continue
+            if key == "关键词":
+                yield {
+                    **{
+                        k: row[k]
+                        for k in "类别 意图 权重 目标区域 变体 模式 审核 来源 备注 优先级".split()
+                        if row.get(k)
+                    },
+                    "URL": url,
+                    "关键词": raw,
+                }
+            else:
+                for term in re.split(
+                    (
+                        r"\n"
+                        if key in ("主关键词", "主词")
+                        else (
+                            r"[|\n]"
+                            if key in ("次要关键词", "次词")
+                            else r"[,;，；|\n]"
+                        )
+                    ),
+                    raw,
+                ):
+                    if term.strip():
+                        yield dict(
+                            URL=url, 关键词=term.strip(), 类别=ALIASES.get(cat, cat)
+                        )
 
 
 def parse(rows, kind):
@@ -137,7 +186,7 @@ def parse(rows, kind):
                 raise ValueError("单行映射缺少关键词")
             if not x.get("关键词"):
                 for cat, t in x.items():
-                    if cat != "URL":
+                    if cat.removesuffix(" Keyword") in KEYWORD_COLUMNS:
                         for k in re.split("[,;，；|\n]", t):
                             if k.strip():
                                 out.append(

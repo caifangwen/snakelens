@@ -46,6 +46,13 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             db.put(op, arg)
         elif op == "备份":
             db.backup(arg)
+        elif op == "选列导入":
+            from files import mapped_rows
+
+            items = list(mapped_rows(*arg))
+            if not items:
+                raise ValueError("所选列没有同时填写网址和关键词的行")
+            merge(db, "关键词映射", items)
         elif op == "导入":
             kind, file = arg
             merge(db, kind, read(file))
@@ -95,4 +102,14 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
         data["人工规则"] = [db.get("人工", {})]
         from audit_archive import views
 
-        return {**views(db), **data}
+        from page_layout import templates, make_layout
+
+        archived = views(db)
+        if not archived or data["页面清单"]:
+            scores = {x["URL"]: dict(x, 明细=[]) for x in data["审计评分"]}
+            for x in data["评分明细"]:
+                scores[x["URL"]]["明细"].append(x)
+            data["最新页面布局" if archived else "页面布局"] = make_layout(
+                data["页面清单"], data["关键词分布"], scores
+            )
+        return {**archived, **data, "类型规则": templates(c)}

@@ -73,7 +73,14 @@ def summary(rows, scope, site):
     }
 
 
-def page_types(db, rows):
+def page_types(db, rows, scores=None):
+    from page_layout import archived_audit
+    from crawl import DEFAULT
+
+    config = {**DEFAULT, **db.get("配置", {})}
+    mapped = defaultdict(list)
+    for r in rows:
+        mapped[r["目标"]].append(r)
     result = {}
     active = {r["目标"] for r in rows if r["状态"] == "已测"}
     if db.sql(
@@ -91,6 +98,8 @@ def page_types(db, rows):
                 if not isinstance(page, dict) or page.get("url") != url:
                     continue
                 kind = page.get("类型")
+                if scores is not None:
+                    scores[url] = archived_audit(page, mapped[url], config)
                 result[url] = dict(
                     页面类型=kind if kind and kind != "Unknown" else "待确认",
                     分类依据=page.get("依据", ""),
@@ -113,7 +122,10 @@ def views(db):
     archive = db.get("实测档案", {})
     if not archive:
         return {}
-    types = page_types(db, archive["明细"])
+    from page_layout import make_layout
+
+    scores = {}
+    types = page_types(db, archive["明细"], scores)
     rows = []
     for r in archive["明细"]:
         x = dict(
@@ -189,6 +201,7 @@ def views(db):
         )
     stats.sort(key=lambda x: -x["页面数"])
     return {
+        "页面布局": make_layout(main, rows, scores, True),
         "实测概览": overview,
         "实测页面类型": stats,
         "分类待确认": [p for p in pages.values() if p["页面类型"] == "待确认"],

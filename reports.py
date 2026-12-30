@@ -91,7 +91,7 @@ def build(db, reparse=False, progress=lambda value: None):
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-4",
+                            "extract-5",
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,

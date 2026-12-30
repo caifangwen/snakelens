@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QBrush
 
 GROUPS = [
+    ("页面工作台", "页面布局 最新页面布局 类型规则"),
     (
         "实测数据",
         "实测概览 实测页面 P0优先 核心规划 实测主词 实测次词 实测全部词条 实测页面原文",
@@ -63,7 +64,7 @@ def setup(win, box, split):
     win.tree = QTreeWidget()
     win.tree.setHeaderLabels(["功能概览", "记录数"])
     win.tree.header().setFixedHeight(26)
-    win.tree.setIndentation(13)
+    win.tree.setIndentation(11)
     win.tree.setUniformRowHeights(True)
     win.tree.header().setStretchLastSection(False)
     win.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -162,7 +163,7 @@ def compact(table):
 
 def width(key):
     if key in ("URL", "实测终点", "目标", "同站示例", "页面地址"):
-        return 296
+        return 225 if key == "URL" else 296
     if key in (
         "主词",
         "关键词",
@@ -175,6 +176,10 @@ def width(key):
         "一级标题",
     ):
         return 232
+    if key in ("主关键词", "次要关键词", "未命中词"):
+        return 168
+    if key in ("已命中", "规划", "可测", "命中率", "SEO评分", "页面类型"):
+        return 68
     if key == "域名":
         return 183
     if key in ("判断", "状态", "主词判断"):

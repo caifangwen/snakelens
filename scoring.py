@@ -15,7 +15,9 @@ NEED = {
     "服务": "H1 服务范围 流程 案例 CTA",
     "首页": "H1 导航 正文 CTA",
 }
-for k in ["集合", "产品列表", "产品标签"]:
+WEIGHTS["产品列表"] = [15, 10, 15, 20, 10, 10, 20, 0]
+NEED["产品列表"] = "H1 列表 卡片 子分类"
+for k in ["集合", "产品标签"]:
     WEIGHTS[k] = WEIGHTS["产品分类"]
     NEED[k] = NEED["产品分类"]
 for names, parts, weights in [
@@ -50,6 +52,67 @@ TARGET = {
 }
 
 
+# Explicit mapping targets take precedence over page defaults.
+PAGE_TARGETS = {
+    "产品": {
+        "核心": "Title,H1,短描述,正文",
+        "辅助": "短描述,长描述,规格,特点,应用,正文",
+        "规格": "规格,型号,短描述",
+        "采购": "短描述,CTA,正文",
+    },
+    "产品分类": {
+        "核心": "Title,H1,分类介绍,选型",
+        "辅助": "分类介绍,子分类,选型,H2,FAQ",
+        "分类": "分类介绍,H1,子分类",
+        "商业": "分类介绍,选型,FAQ",
+    },
+    "产品列表": {
+        "核心": "Title,H1,子分类,分类介绍",
+        "辅助": "卡片,子分类,列表,H2",
+        "分类": "子分类,卡片,H2",
+        "型号": "卡片,型号",
+    },
+    "博客": {
+        "核心": "Title,H1,导言,正文",
+        "辅助": "导言,H2,H3,正文,结论",
+        "问题": "H2,H3,FAQ,导言",
+        "信息": "导言,H2,正文,结论",
+    },
+}
+STRUCTURE = {
+    "产品": ("H1", "短描述", "规格"),
+    "产品分类": ("H1", "分类介绍", "选型"),
+    "产品列表": ("H1", "卡片", "列表"),
+    "博客": ("导言", "H2", "正文"),
+}
+ALIASES = {
+    "Primary": "核心",
+    "主词": "核心",
+    "主关键词": "核心",
+    "Secondary": "辅助",
+    "次要": "辅助",
+    "次词": "辅助",
+    "次要关键词": "辅助",
+    "型号": "型号",
+    "Model": "型号",
+    "Specification": "规格",
+    "采购": "采购",
+    "Procurement": "采购",
+    "Commercial": "商业",
+    "Informational": "信息",
+    "Question": "问题",
+    "Application": "应用",
+    "Category": "分类",
+}
+
+
+def target_for(kind, cat):
+    cat = ALIASES.get(cat, cat)
+    return PAGE_TARGETS.get(kind, {}).get(
+        cat, TARGET.get(cat, "型号,规格" if cat == "型号" else "正文")
+    )
+
+
 def match(row, p, c):
     k = row["关键词"].strip()
     if not k:
@@ -63,7 +126,9 @@ def match(row, p, c):
     a = p["区域"]
     body = norm(a["正文"])
     targets = (
-        (row.get("目标区域") or TARGET.get(cat, "正文")).replace("，", ",").split(",")
+        (row.get("目标区域") or target_for(p["类型"], cat))
+        .replace("，", ",")
+        .split(",")
     )
     targets = [x.strip() for x in targets]
     exact = re.compile(pattern(k))
@@ -265,19 +330,20 @@ def audit(p, rows, c):
     required = c.get("必需", {}).get(k, NEED.get(k, "")).split()
     missing = [x for x in required if not a.get(x)]
     weights = c["权重"].get(u, c["权重"].get(k, WEIGHTS.get(k)))
-    primary = lambda x: x["类别"] in ("核心", "Primary")
+    primary = lambda x: ALIASES.get(x["类别"], x["类别"]) == "核心"
     cov = lambda b: coverage([x for x in rows if primary(x) == b])["加权覆盖率"]
     intents = [
         x["意图"] == p["意图"]
         for x in rows
         if x.get("意图") and p["意图"] and x["状态"] != "不适用"
     ]
+    structure = STRUCTURE.get(k, ("正文", "H2"))
     values = [
         cov(True),
         cov(False),
         100 * sum(intents) / len(intents) if intents else None,
         100 * (1 - len(missing) / len(required)) if required else None,
-        50 * bool(a["正文"]) + 50 * bool(a.get("H2")),
+        100 * sum(bool(a.get(z)) for z in structure) / len(structure),
         100 * (1 - len(problems) / len(checks)),
         100 * any(x["内部"] and x["锚文本"] for x in p["链接"]),
         100 * bool(a["作者"] or a["CTA"] or a["案例"]),
@@ -322,7 +388,7 @@ def audit(p, rows, c):
             ],
             {"页面意图": p["意图"], "有效样本": len(intents), "一致": sum(intents)},
             missing,
-            {"有正文": bool(a["正文"]), "有H2": bool(a.get("H2"))},
+            {z: bool(a.get(z)) for z in structure},
             problems,
             sum(bool(l["内部"] and l["锚文本"]) for l in p["链接"]),
             [area for area in ("作者", "案例", "CTA") if a[area]],
@@ -332,7 +398,7 @@ def audit(p, rows, c):
             "非核心目标区域加权命中率",
             "已绑定意图一致比例",
             "模板区域识别比例",
-            "正文、H2 各一半",
+            "、".join(structure) + " 等权",
             "基础技术检查通过比例",
             "有带锚文本的内链",
             "作者、案例或 CTA 至少一项",

@@ -3,7 +3,7 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import *
 from PySide6.QtGui import *
 from desktop_service import desktop, projects, path, root, DB, export, fmt
-import workbench
+import workbench, page_panel
 from files import fields
 from dashboard import Overview
 from graph_view import Graph
@@ -51,7 +51,9 @@ class Grid(QAbstractTableModel):
 
     def headerData(self, i, o, role):
         if role == Qt.DisplayRole:
-            return self.keys[i] if o == Qt.Horizontal else i + 1
+            if o == Qt.Horizontal:
+                return self.keys[i] if 0 <= i < len(self.keys) else None
+            return i + 1
 
     def data(self, i, role):
         if i.isValid() and role == Qt.UserRole:
@@ -84,6 +86,8 @@ class Grid(QAbstractTableModel):
             return Qt.AlignRight | Qt.AlignVCenter
         if i.isValid() and role == Qt.DisplayRole:
             v = self.rows[i.row()].get(self.keys[i.column()])
+            if self.keys[i.column()] in ("命中率", "位置命中率") and v is not None:
+                return f"{v:.1f}%"
             if (
                 self.keys[i.column()].endswith("覆盖率")
                 and ("日期" in self.keys or "页面数" in self.keys)
@@ -261,7 +265,11 @@ class Window(QMainWindow):
         self.settings = QSettings(str(root / "layout.ini"), QSettings.IniFormat)
         self.view_name = ""
         split = self.split = QSplitter()
-        layout.addWidget(split, 1)
+        workspace = QHBoxLayout()
+        workspace.setSpacing(2)
+        layout.addLayout(workspace, 1)
+        page_panel.setup(self, workspace)
+        workspace.addWidget(split, 1)
         self.nav = QListWidget()
         self.nav.hide()
         self.deck = QSplitter(Qt.Vertical)
@@ -332,11 +340,12 @@ class Window(QMainWindow):
         self.bottom.addTab(self.detail, "原始 JSON")
         self.bottom.addTab(self.overview, "分布图")
         self.bottom.addTab(self.log, "运行日志")
+        page_panel.setup_tabs(self)
         self.deck.addWidget(self.bottom)
         self.deck.setSizes([560, 160])
         self.deck.setStretchFactor(0, 1)
         self.deck.setCollapsible(0, False)
-        split.setSizes([1090, 250])
+        split.setSizes([1090, 205])
         split.setStretchFactor(0, 1)
         split.setCollapsible(0, False)
         self.progress = QProgressBar()
@@ -493,6 +502,7 @@ class Window(QMainWindow):
         if "实测概览" in data and not data.get("页面清单"):
             end = list(data).index("实测页面原文") + 1
             visible = list(data)[:end] + [
+                "类型规则",
                 "关键词映射",
                 "优化任务",
                 "项目配置",
@@ -587,6 +597,16 @@ class Window(QMainWindow):
         self.filter_count()
 
     def filter_count(self, *args):
+        if self.view_name in page_panel.LAYOUT:
+            name = (
+                self.archive_filters["页面类型"].currentText()
+                if self.archive_filters["页面类型"].currentIndex() > 0
+                else "全部"
+            )
+            self.heading.setText(
+                f"{self.view_name}   ·   {name}   {self.proxy.rowCount()} 页"
+            )
+            return
         if self.view_name in ("概览", "实测概览"):
             return
         if self.view_name and self.view_name in self.data:
@@ -597,12 +617,20 @@ class Window(QMainWindow):
     def display(self, name):
         summary = name in ("概览", "实测概览")
         workbench.sync(self, name)
+        page_panel.sync(self, name)
+        layout_page = name in page_panel.LAYOUT
+        for panel in self.panels:
+            self.bottom.setTabVisible(self.bottom.indexOf(panel), layout_page)
+        if layout_page:
+            page_panel.populate(self, {}, Grid)
         self.properties = Grid([])
         self.props.setModel(self.properties)
         self.bottom.setTabVisible(2, summary)
         if summary:
             self.overview.refresh(self.data, name == "实测概览")
             self.bottom.setCurrentIndex(2)
+        elif layout_page:
+            self.bottom.setCurrentWidget(self.panels[0])
         elif self.bottom.currentIndex() != 1:
             self.bottom.setCurrentIndex(0)
         self.find.clear()
@@ -612,15 +640,23 @@ class Window(QMainWindow):
         self.view_name = name
         self.grid = Grid(self.data.get(name, []))
         self.grid.dark = self.dark
+        if name in page_panel.COLUMN_SETS:
+            self.grid.keys = page_panel.COLUMN_SETS[name].copy()
         for key, widget in self.archive_filters.items():
             widget.blockSignals(True)
             widget.clear()
-            if "实测概览" in self.data and key in self.grid.keys and name != "实测概览":
+            if (
+                ("实测概览" in self.data or layout_page)
+                and key in self.grid.keys
+                and name != "实测概览"
+            ):
                 widget.addItem("全部" + key)
                 widget.addItems(
                     sorted({str(r[key]) for r in self.grid.rows if r.get(key)})
                 )
-            widget.setVisible(widget.count() > 1)
+            widget.setVisible(
+                widget.count() > 1 and not (layout_page and key == "页面类型")
+            )
             widget.blockSignals(False)
         self.proxy.setSourceModel(self.grid)
         self.heading.setText(name + "   ·   " + str(len(self.grid.rows)) + " 条")
@@ -644,13 +680,22 @@ class Window(QMainWindow):
             else:
                 for i in range(len(self.grid.keys)):
                     self.table.showColumn(i)
+        if layout_page and self.proxy.rowCount():
+            self.table.selectRow(0)
         if not self.grid.rows:
             self.detail.setPlainText("暂无记录。请抓取页面或导入对应数据。")
 
     def inspect(self, i):
         if not i.isValid():
+            if self.view_name in page_panel.LAYOUT:
+                page_panel.populate(self, {}, Grid)
+                self.detail.clear()
+                self.properties = Grid([])
+                self.props.setModel(self.properties)
             return
         x = self.grid.rows[self.proxy.mapToSource(i).row()]
+        if self.view_name in page_panel.LAYOUT:
+            page_panel.populate(self, x, Grid)
         priority = ["关键词", "判断", "URL", "证据", "标题", "一级标题", "建议", "问题"]
         self.properties = Grid(
             [
@@ -759,7 +804,17 @@ class Window(QMainWindow):
             0
         ]
         if f:
-            self.load(k, f) if k == "列表" else self.load("导入", (k, f))
+            if k == "关键词映射":
+                try:
+                    import page_panel
+
+                    params = page_panel.import_options(self, f)
+                    if params:
+                        self.load("选列导入", (f, *params))
+                except Exception as e:
+                    self.failed(str(e))
+            else:
+                self.load(k, f) if k == "列表" else self.load("导入", (k, f))
 
     def edit(self, k):
         if k not in [
