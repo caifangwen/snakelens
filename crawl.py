@@ -1,0 +1,282 @@
+import socket, ipaddress, time, hashlib, re, gzip
+from urllib.parse import urlsplit, urljoin, urldefrag
+from urllib.robotparser import RobotFileParser
+import urllib3, certifi
+from lxml import etree
+from bs4 import UnicodeDammit
+from analysis import extract
+
+DEFAULT = dict(
+    站点="",
+    网站类型="",
+    语言="",
+    地区="",
+    模式="静态",
+    等待CSS="",
+    等待毫秒=900,
+    移动=False,
+    深度=0,
+    上限=100,
+    间隔=1,
+    超时=18,
+    重试=1,
+    包含="",
+    排除="",
+    允许本机=False,
+    UA="WebsiteSEOAuditor/1.0",
+    必需={},
+    语义阈值=0.72,
+    分类={},
+    区域={},
+    权重={},
+    阈值=88,
+    AI地址="",
+    模型="",
+    提示="根据证据列出原文、区域、建议、理由、优先级及置信度。",
+)
+
+
+def clean(url):
+    u = urlsplit(urldefrag(url.strip())[0])
+    if (
+        u.scheme not in ("http", "https")
+        or not u.hostname
+        or u.username != None
+        or "\\" in url
+        or "%" in u.netloc
+        or re.search(
+            r"(?i)(?:^|&)(?:access_token|api_key|apikey|token|password|authorization|secret)=",
+            u.query,
+        )
+    ):
+        raise ValueError("非法 HTTP 地址")
+    return u._replace(netloc=u.netloc.lower(), path=u.path or "/").geturl()
+
+
+class Client:
+    def __init__(self, c):
+        self.c = c
+        self.rules = {}
+        self.last = 0
+
+    def request(self, url, robots=False):
+        c = self.c
+        u = urlsplit(clean(url))
+        host = u.hostname
+        origin = u.scheme + "://" + u.netloc
+        ips = [
+            ipaddress.ip_address(a[4][0])
+            for a in socket.getaddrinfo(host, u.port or 80, type=socket.SOCK_STREAM)
+        ]
+        for ip in ips:
+            if (not ip.is_global or ip.is_multicast) and not (
+                c["允许本机"] and ip.is_loopback
+            ):
+                raise ValueError("地址受限")
+        if not robots:
+            if origin not in self.rules:
+                status, h, b = self.request(origin + "/robots.txt", True)
+                if status not in (200, 404, 410):
+                    raise ValueError("robots.txt HTTP " + str(status))
+                rp = RobotFileParser()
+                rp.parse(
+                    b.decode("utf8", "replace").splitlines() if status == 200 else []
+                )
+                self.rules[origin] = rp
+            if not self.rules[origin].can_fetch(c["UA"], url):
+                raise ValueError("robots.txt 禁止")
+        time.sleep(max(0, self.last + c["间隔"] - time.monotonic()))
+        self.last = time.monotonic()
+        ip = str(next((i for i in ips if i.version == 4), ips[0]))
+        pool = (
+            urllib3.HTTPSConnectionPool(
+                ip,
+                u.port or 443,
+                server_hostname=host,
+                assert_hostname=host,
+                ca_certs=certifi.where(),
+            )
+            if u.scheme == "https"
+            else urllib3.HTTPConnectionPool(ip, u.port or 80)
+        )
+        with pool:
+            r = pool.urlopen(
+                "GET",
+                u._replace(scheme="", netloc="").geturl(),
+                headers={
+                    "Host": u.netloc.encode("idna").decode(),
+                    "User-Agent": c["UA"],
+                },
+                redirect=False,
+                retries=False,
+                timeout=c["超时"],
+                preload_content=False,
+            )
+            try:
+                b = r.read(8000001)
+                if len(b) > 8000000:
+                    raise ValueError("响应超过 8 MB")
+                return r.status, r.headers, b
+            finally:
+                r.close()
+
+    def fetch(self, url):
+        for step in range(8):
+            for n in range(self.c["重试"] + 1):
+                try:
+                    s, h, b = self.request(url)
+                    if s < 500 or n == self.c["重试"]:
+                        break
+                except (OSError, urllib3.exceptions.HTTPError):
+                    if n == self.c["重试"]:
+                        raise
+            if s not in (301, 302, 303, 307, 308):
+                return url, s, h, b
+            url = clean(urljoin(url, h["Location"]))
+        raise ValueError("重定向过多")
+
+    def sitemap(self, url, seen):
+        if url in seen or len(seen) >= 100:
+            return
+        seen.add(url)
+        final, s, h, b = self.fetch(url)
+        if s != 200:
+            raise ValueError("Sitemap HTTP " + str(s))
+        if b.startswith(b"\x1f\x8b"):
+            import io
+
+            b = gzip.GzipFile(fileobj=io.BytesIO(b)).read(16000000)
+        tree = etree.fromstring(
+            b, etree.XMLParser(resolve_entities=False, no_network=True)
+        )
+        for loc in tree.xpath('/*/*/*[local-name()="loc"]/text()'):
+            if tree.tag.endswith("sitemapindex"):
+                yield from self.sitemap(clean(loc), seen)
+            else:
+                yield clean(loc)
+
+    def render(self, url, html):
+        from playwright.sync_api import sync_playwright
+
+        c = self.c
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                channel="msedge",
+                headless=True,
+                args=[
+                    "--disable-background-networking",
+                    "--disable-quic",
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                ],
+            )
+            page = browser.new_page(
+                service_workers="block",
+                user_agent=c["UA"],
+                viewport={"width": 390 if c["移动"] else 1366, "height": 900},
+            )
+
+            def route(r):
+                q = r.request
+                try:
+                    if (
+                        q.method != "GET"
+                        or urlsplit(q.url).netloc != urlsplit(url).netloc
+                    ):
+                        return r.abort()
+                    if q.is_navigation_request():
+                        if clean(q.url) == url:
+                            return r.fulfill(
+                                body=html, content_type="text/html; charset=utf-8"
+                            )
+                        return r.abort()
+                    if q.resource_type not in ("script", "xhr", "fetch", "stylesheet"):
+                        return r.abort()
+                    s, h, b = self.request(q.url)
+                    return r.fulfill(
+                        status=s,
+                        body=b,
+                        content_type=h.get("content-type", "text/plain"),
+                    )
+                except Exception:
+                    r.abort()
+
+            page.route("**/*", route)
+            page.route_web_socket("**/*", lambda ws: ws.close())
+            page.set_default_timeout(c["超时"] * 1000)
+            page.goto(url, wait_until="domcontentloaded")
+            if c["等待CSS"]:
+                page.wait_for_selector(c["等待CSS"])
+            page.wait_for_timeout(c["等待毫秒"])
+            return page.content()
+
+
+def run(db, urls, c, log, control, sitemap=False):
+    client = Client(c)
+    if sitemap:
+        urls = list(client.sitemap(clean(urls[0]), set()))
+    if urls:
+        seeds = list(dict.fromkeys(clean(x) for x in urls))
+        db.sql("delete from queue")
+        for x in seeds:
+            db.sql("insert into queue values(?,0,'等待','')", x)
+    for i in range(c["上限"]):
+        if not control():
+            break
+        row = db.sql(
+            "select url,depth from queue where state='等待' order by rowid limit 1"
+        )
+        if not row:
+            break
+        url, d = row[0]
+        log(str(i + 1) + "  " + url)
+        raw = dom = ""
+        data = dict(URL=url)
+        try:
+            t = time.monotonic()
+            final, s, h, b = client.fetch(url)
+            data.update(
+                最终地址=final,
+                HTTP=s,
+                毫秒=round((time.monotonic() - t) * 1000),
+                字节=len(b),
+                XRobots=h.get("X-Robots-Tag", ""),
+            )
+            if s != 200 or "html" not in h.get("Content-Type", "html").lower():
+                raise ValueError("非 HTML 或 HTTP " + str(s))
+            raw = UnicodeDammit(b, is_html=True).unicode_markup
+            if (
+                c["模式"] == "动态"
+                or c["模式"] == "自动"
+                and len(
+                    re.sub(
+                        "<[^>]+>", "", re.sub("(?is)<script.*?</script>", "", raw)
+                    ).strip()
+                )
+                < 100
+            ):
+                dom = client.render(final, raw)
+            data.update(extract(final, dom or raw, c, db.get("人工", {}).get(url, {})))
+            data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
+            if d < c["深度"]:
+                for link in data["链接"]:
+                    x = link["目标"]
+                    if (
+                        link["内部"]
+                        and re.search(c["包含"], x)
+                        and not (c["排除"] and re.search(c["排除"], x))
+                    ):
+                        db.sql(
+                            "insert or ignore into queue values(?,?,'等待','')",
+                            x,
+                            d + 1,
+                        )
+        except Exception as exc:
+            data["错误"] = str(exc)[:400]
+            log(data["错误"])
+        db.save(url, raw, dom, data)
+        db.sql(
+            "update queue set state=?,error=? where url=?",
+            "失败" if "错误" in data else "完成",
+            data.get("错误", ""),
+            url,
+        )

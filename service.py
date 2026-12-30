@@ -1,0 +1,331 @@
+import hashlib, sqlite3, re, difflib
+from filelock import FileLock
+from store import DB, root, Path, now, json, dump
+from models import Input, Result, SEOIssue
+from reports import build, DEFAULT, clean, coverage
+from crawl import run
+from files import parse, read, export, fmt
+import jobs
+
+VIEWS = dict(
+    serpstats="SERP分布",
+    languages="语言关系",
+    quality="内容质量",
+    indexability="索引检查",
+    validation="结构化校验",
+    recommend="内链建议",
+    semantic="语义匹配",
+    project="概览",
+    crawl="页面清单",
+    page="页面清单",
+    classify="页面清单",
+    extract="内容区域",
+    keywords="关键词分布",
+    mapping="关键词映射",
+    coverage="覆盖率",
+    audit="审计评分",
+    content="审计评分",
+    stuffing="堆砌线索",
+    duplicates="重复内容",
+    cannibalization="蚕食线索",
+    competitors="竞品对比",
+    intent="搜索意图",
+    serp="SERP",
+    clusters="主题集群",
+    links="链接",
+    technical="技术问题",
+    schema="结构化数据",
+    gsc="搜索表现",
+    queries="GSC",
+    opportunities="优化机会",
+    ai="AI建议",
+    tasks="优化任务",
+    history="历史记录",
+    report="概览",
+    **{"content-gap": "内容缺口"}
+)
+
+
+def path(name):
+    Input(project=name)
+    if name != name.strip() or Path(name).is_reserved():
+        raise ValueError("无效项目名")
+    return root / (name + ".db")
+
+
+def projects():
+    return [p.stem for p in root.glob("*.db") if not p.is_symlink()]
+
+
+def locked(project):
+    return FileLock(str(path(project)) + ".lock", timeout=30)
+
+
+def merge(db, kind, items):
+    rows = db.get(kind)
+    seen = {dump(x) for x in rows}
+    for x in parse(items, kind):
+        if dump(x) not in seen:
+            rows.append(x)
+            seen.add(dump(x))
+    db.put(kind, rows)
+
+
+def compare(db, u):
+    versions = db.sql(
+        "select id,data from snapshots where url=? order by id desc limit 2", u
+    )
+    if len(versions) != 2:
+        return []
+    (b, new), (a, old) = versions
+    old, new = json.loads(old), json.loads(new)
+    return [
+        dict(URL=u, 之前=a, 之后=b, 字段=k, 旧值=old.get(k), 新值=new.get(k))
+        for k in ["HTTP", "类型", "Canonical", "Robots", "哈希", "词数", "区域", "链接"]
+        if old.get(k) != new.get(k)
+    ]
+
+
+def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
+    r = Result(command=cmd, project_id=q.project, job_id=q.job_id or None)
+    try:
+        if q.dry_run:
+            r.data = [dict(action=cmd, project=q.project)]
+            return r
+        if cmd == "project list":
+            r.data = [dict(project_id=x) for x in projects()][
+                q.offset : q.offset + q.limit
+            ]
+            return r
+        if cmd.startswith("jobs "):
+            r.data = jobs.query(cmd.split()[1], q)
+            return r
+        if q.background:
+            r.job_id = jobs.start(cmd, q)
+            r.status = "queued"
+            r.data = jobs.query(
+                "status", q.model_copy(update={"job_id": r.job_id, "offset": 0})
+            )
+            return r
+        if cmd == "workflow run":
+            from seo_workflow import workflow
+
+            return workflow(q, r, log, control)
+        with locked(q.project):
+            file = path(q.project)
+            if not file.exists() and q.project != "default" and cmd != "project create":
+                return r.fail(4, "项目不存在")
+            db = DB(file)
+            c = {**DEFAULT, **db.get("配置", {})}
+            if cmd == "project create":
+                if q.url and not c["站点"]:
+                    db.put("配置", dict(c, 站点=clean(q.url)))
+                r.data = [dict(project_id=q.project)]
+                return r
+            if cmd == "config show":
+                r.data = [
+                    {k: c[k] for k in ["站点", "模式", "深度", "上限", "超时", "语言"]}
+                ]
+                return r
+            from semantic import available
+
+            if cmd == "semantic analyze" and not available():
+                return r.fail(9, "未安装语义引擎")
+            base, _, action = cmd.partition(" ")
+            if base not in VIEWS:
+                return r.fail(2, "未知命令")
+            urls = [clean(x) for x in ([q.url] if q.url else []) + q.urls]
+            if action == "import":
+                if not q.file:
+                    raise ValueError("需要导入文件")
+                merge(
+                    db,
+                    {
+                        "keywords": "关键词映射",
+                        "serp": "SERP",
+                        "competitors": "竞品",
+                        "gsc": "GSC",
+                    }[base],
+                    read(q.file),
+                )
+            if base == "mapping" and action == "add":
+                if not urls or not q.keywords:
+                    raise ValueError("需要 URL 和关键词")
+                merge(
+                    db,
+                    "关键词映射",
+                    [dict(URL=u, 关键词=k) for u in urls for k in q.keywords],
+                )
+            if action == "page" and not urls:
+                raise ValueError("需要 --url")
+            requested = set(urls)
+            fetched = False
+            fetch = base == "crawl" or cmd == "audit page" or q.force_refresh
+            if fetch and not q.cache_only:
+                if not urls and action != "resume":
+                    urls = [clean(c["站点"])] if c["站点"] else []
+                if not urls and action != "resume":
+                    raise ValueError("需要网址")
+                opts = dict(
+                    c,
+                    允许本机=False,
+                    深度=q.depth or (2 if action == "website" else 0),
+                    上限=q.max_pages,
+                    模式={"auto": "自动", "static": "静态", "dynamic": "动态"}[
+                        q.render
+                    ],
+                    超时=q.timeout,
+                )
+                if not q.force_refresh and action == "page":
+                    cached = db.latest()
+                    urls = [u for u in urls if u not in cached or cached[u].get("错误")]
+                if urls or action == "resume":
+                    fetched = True
+                    run(db, urls, opts, log, control, action == "sitemap")
+            if not control():
+                r.status = "cancelled"
+                r.metadata["exit_code"] = 7
+                return r
+            if q.keywords and base != "mapping":
+                if not q.url:
+                    raise ValueError("需要 URL")
+
+                class Overlay:
+                    def __getattr__(self, k):
+                        return getattr(db, k)
+
+                    def get(self, k, *a):
+                        data = db.get(k, *a)
+                        if k == "关键词映射":
+                            return data + [
+                                dict(URL=clean(q.url), 关键词=x)
+                                for x in q.keywords
+                                if not any(
+                                    y["URL"] == clean(q.url) and y["关键词"] == x
+                                    for y in data
+                                )
+                            ]
+                        return data
+
+                source = Overlay()
+            else:
+                source = db
+            if base == "semantic":
+                inner = source
+
+                class SemanticOverlay:
+                    def __getattr__(self, k):
+                        return getattr(inner, k)
+
+                    def get(self, k, *a):
+                        items = inner.get(k, *a)
+                        return (
+                            [dict(x, 模式="语义") for x in items]
+                            if k == "关键词映射"
+                            else items
+                        )
+
+                source = SemanticOverlay()
+            data = build(source, True)
+            if gui:
+                return data
+            target = (
+                clean(q.url)
+                if q.url and cmd not in ("crawl website", "crawl sitemap")
+                else ""
+            )
+            pages = {x["URL"]: x for x in data["页面清单"]}
+
+            def keep(x):
+                u = x.get("URL", "")
+                return (
+                    (not target or u == target)
+                    and (
+                        base != "crawl"
+                        or action != "page"
+                        or not requested
+                        or u in requested
+                    )
+                    and (not q.prefix or u.startswith(q.prefix))
+                    and (not q.page_type or pages.get(u, {}).get("类型") == q.page_type)
+                )
+
+            if base == "crawl" and fetched and action != "page":
+                requested = {x["URL"] for x in data["抓取队列"] if x["状态"] != "等待"}
+                data["页面清单"] = [
+                    x for x in data["页面清单"] if x["URL"] in requested
+                ]
+            if target and fetch and target not in pages:
+                return r.fail(5, "无缓存")
+            if fetch:
+                errors = (
+                    [x for x in data["抓取队列"] if x["状态"] == "失败" and keep(x)]
+                    if fetched
+                    else []
+                )
+                if target and pages[target].get("错误"):
+                    return r.fail(3, pages[target]["错误"])
+                if errors:
+                    r.warnings = [x["错误"] for x in errors[:10]]
+                    r.status = (
+                        "partial_success"
+                        if any(x["状态"] == "完成" for x in data["抓取队列"])
+                        else "failed"
+                    )
+                    if r.status == "failed":
+                        return r.fail(3, errors[0]["错误"])
+                    r.metadata["exit_code"] = 6
+            rows = data[VIEWS[base]]
+            if base == "coverage" and (target or q.prefix or q.page_type):
+                rows = [coverage([x for x in data["关键词分布"] if keep(x)])]
+            elif cmd == "history compare":
+                rows = compare(db, target)
+            elif base not in ("report", "project"):
+                rows = [x for x in rows if keep(x)]
+            if cmd == "report export":
+                if not q.output or Path(q.output).suffix.lower() not in [
+                    ".xlsx",
+                    ".json",
+                    ".html",
+                ]:
+                    raise ValueError("报告需要 xlsx/json/html 输出路径")
+                export(q.output, data)
+                r.artifacts = [q.output]
+            if base in ("audit", "technical", "keywords", "opportunities", "coverage"):
+                issues = [x for x in data["技术问题"] + data["缺失词"] if keep(x)]
+                for x in issues[q.offset : q.offset + q.limit]:
+                    name = x.get("问题", x.get("状态"))
+                    kw = x.get("关键词", "")
+                    r.issues.append(
+                        SEOIssue(
+                            issue_id=hashlib.sha256(
+                                (x["URL"] + name + kw).encode()
+                            ).hexdigest()[:16],
+                            issue_code=name,
+                            category="keyword" if kw else "technical",
+                            severity=(
+                                "high"
+                                if name in ["无Title", "禁止索引", "正文为空"]
+                                else "medium"
+                            ),
+                            url=x["URL"],
+                            page_type=x.get("类型", ""),
+                            keyword=kw,
+                            region=x.get("目标区域", name),
+                            evidence=x,
+                            recommendation=x.get("建议", "核对页面 " + name),
+                        )
+                    )
+            r.summary = {"total": len(rows)}
+            r.pagination = dict(offset=q.offset, limit=q.limit, total=len(rows))
+            r.data = [
+                {k: v for k, v in x.items() if k in q.fields} if q.fields else x
+                for x in rows[q.offset : q.offset + q.limit]
+            ]
+            return r
+    except (ValueError, KeyError, TypeError) as e:
+        return r.fail(2, str(e)[:300])
+    except (OSError, sqlite3.Error) as e:
+        return r.fail(8, str(e)[:300])
+    except Exception as e:
+        return r.fail(1, type(e).__name__ + " " + str(e)[:160])

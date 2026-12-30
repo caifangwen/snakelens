@@ -1,0 +1,161 @@
+import csv, html, re
+from pathlib import Path
+import openpyxl as xl
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+from store import dump
+from crawl import clean
+
+
+def fmt(x):
+    return "" if x is None else dump(x) if isinstance(x, (dict, list)) else str(x)
+
+
+def safe(x):
+    if not isinstance(x, str):
+        return x if isinstance(x, (int, float)) else safe(fmt(x))
+    x = re.sub("[\x00-\x08\x0b-\x0c\x0e-\x1f]", "", x)
+    return "'" + x if x.strip().startswith(("=", "+", "-", "@")) else x
+
+
+def fields(rows):
+    return list(dict.fromkeys(k for x in rows for k in x))
+
+
+def export(path, data):
+    path = Path(path)
+    ext = path.suffix.lower()
+    if ext == ".json":
+        return path.write_text(dump(data), "utf8")
+    if ext == ".csv":
+        rows = next(iter(data.values()))
+        with path.open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            keys = fields(rows)
+            w.writerow(list(map(safe, keys)))
+            for x in rows:
+                w.writerow([safe(x.get(k)) for k in keys])
+        return
+    if ext == ".html":
+
+        def tr(values):
+            return (
+                "<tr>"
+                + "".join("<td>" + html.escape(fmt(v)) + "</td>" for v in values)
+                + "</tr>"
+            )
+
+        with path.open("w", encoding="utf8") as f:
+            f.write(
+                "<meta charset=utf-8><style>body{font:14px sans-serif}td{padding:8px;max-width:420px;overflow-wrap:anywhere}tr:first-child{background:#143250;color:white}tr:nth-child(even){background:#eef5f9}</style>"
+            )
+            for title, rows in data.items():
+                keys = fields(rows)
+                f.write("<h2>" + html.escape(title) + "</h2><table>" + tr(keys))
+                for x in rows:
+                    f.write(tr(x.get(k) for k in keys))
+                f.write("</table>")
+        return
+    wb = xl.Workbook()
+    wb.remove(wb.active)
+    for title, rows in data.items():
+        ws = wb.create_sheet(title)
+        keys = fields(rows)
+        if not keys:
+            ws.append(["暂无数据"])
+            continue
+        ws.append(list(map(safe, keys)))
+        for i, cell in enumerate(ws[1], 1):
+            cell.fill = PatternFill("solid", fgColor="153959")
+            cell.font = Font(color="FFFFFF", bold=True)
+            ws.column_dimensions[get_column_letter(i)].width = (
+                46 if cell.value == "URL" else 20
+            )
+        for j, x in enumerate(rows, 2):
+            ws.append([safe(x.get(k)) for k in keys])
+            if fmt(x.get("URL")).startswith(("https://", "http://")):
+                ws.cell(j, keys.index("URL") + 1).hyperlink = x["URL"]
+            if "状态" in x:
+                ws.cell(j, keys.index("状态") + 1).fill = PatternFill(
+                    "solid", fgColor="FCE0CC" if x["状态"] == "未覆盖" else "DBEBF7"
+                )
+        ws.freeze_panes = "B2"
+        ws.auto_filter.ref = ws.dimensions
+    wb.save(path)
+
+
+def read(path):
+    p = Path(path)
+    if p.suffix.lower() == ".xlsx":
+        w = xl.load_workbook(p, read_only=True, data_only=True)
+        try:
+            rows = list(w.active.values)
+        finally:
+            w.close()
+    else:
+        with p.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.reader(f))
+    if not rows:
+        return []
+    if fmt(rows[0][0]).startswith(("https://", "http://")):
+        return [{"URL": clean(x[0])} for x in rows if x]
+    keys = [
+        {
+            "Keyword": "关键词",
+            "Page": "URL",
+            "Query": "关键词",
+            "Clicks": "点击",
+            "Position": "排名",
+            "Impressions": "曝光",
+            "Keyword Type": "类别",
+            "Weight": "权重",
+            "url": "URL",
+        }.get(k, k)
+        for k in rows[0]
+    ]
+    return [
+        {k: fmt(x).strip() for k, x in zip(keys, r) if k} for r in rows[1:] if any(r)
+    ]
+
+
+def parse(rows, kind):
+    out = []
+    for x in rows:
+        x = dict(x)
+        if x.get("URL"):
+            x["URL"] = clean(x["URL"])
+        else:
+            x["URL"] = ""
+        if kind == "关键词映射":
+            if not x.get("关键词"):
+                for cat, t in x.items():
+                    if cat != "URL":
+                        for k in re.split("[,;，；|\n]", t):
+                            if k.strip():
+                                out.append(
+                                    dict(
+                                        URL=x["URL"],
+                                        类别=cat.replace(" Keyword", ""),
+                                        关键词=k.strip(),
+                                    )
+                                )
+                continue
+            if float(x.get("权重") or 1) < 0:
+                raise ValueError("权重不能为负")
+        elif kind == "竞品":
+            x["本站"] = clean(x["本站"])
+        out.append(x)
+    return out
+
+
+if __name__ == "__main__":
+    Path("模板").mkdir(exist_ok=True)
+    for title, keys in {
+        "URL": "URL",
+        "关键词映射": "URL 关键词 类别 意图 权重 目标区域 变体 模式 审核 来源 备注",
+        "多列映射": "URL 核心 辅助 规格 问题",
+        "竞品": "URL 本站",
+        "GSC": "URL 关键词 点击 曝光 排名 日期 国家 设备",
+        "SERP": "关键词 URL 排名 国家 设备 日期 来源",
+    }.items():
+        export("模板/" + title + ".xlsx", {title: [dict.fromkeys(keys.split(), "")]})

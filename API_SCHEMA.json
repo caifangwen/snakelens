@@ -1,0 +1,316 @@
+{
+  "input": {
+    "additionalProperties": false,
+    "properties": {
+      "project": {
+        "default": "default",
+        "pattern": "^[\\w -]{1,64}$",
+        "title": "Project",
+        "type": "string"
+      },
+      "url": {
+        "default": "",
+        "title": "Url",
+        "type": "string"
+      },
+      "urls": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Urls",
+        "type": "array"
+      },
+      "keywords": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Keywords",
+        "type": "array"
+      },
+      "page_type": {
+        "default": "",
+        "title": "Page Type",
+        "type": "string"
+      },
+      "prefix": {
+        "default": "",
+        "title": "Prefix",
+        "type": "string"
+      },
+      "limit": {
+        "default": 100,
+        "maximum": 10000,
+        "minimum": 1,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "offset": {
+        "default": 0,
+        "minimum": 0,
+        "title": "Offset",
+        "type": "integer"
+      },
+      "fields": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Fields",
+        "type": "array"
+      },
+      "render": {
+        "default": "auto",
+        "pattern": "^(auto|static|dynamic)$",
+        "title": "Render",
+        "type": "string"
+      },
+      "timeout": {
+        "default": 18,
+        "maximum": 180,
+        "minimum": 1,
+        "title": "Timeout",
+        "type": "integer"
+      },
+      "max_pages": {
+        "default": 50,
+        "maximum": 500,
+        "minimum": 1,
+        "title": "Max Pages",
+        "type": "integer"
+      },
+      "depth": {
+        "default": 0,
+        "maximum": 12,
+        "minimum": 0,
+        "title": "Depth",
+        "type": "integer"
+      },
+      "cache_only": {
+        "default": false,
+        "title": "Cache Only",
+        "type": "boolean"
+      },
+      "force_refresh": {
+        "default": false,
+        "title": "Force Refresh",
+        "type": "boolean"
+      },
+      "output": {
+        "default": "",
+        "title": "Output",
+        "type": "string"
+      },
+      "file": {
+        "default": "",
+        "title": "File",
+        "type": "string"
+      },
+      "job_id": {
+        "default": "",
+        "pattern": "^([a-f0-9]{32})?$",
+        "title": "Job Id",
+        "type": "string"
+      },
+      "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+      },
+      "background": {
+        "default": false,
+        "title": "Background",
+        "type": "boolean"
+      }
+    },
+    "title": "Input",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "SEOIssue": {
+        "properties": {
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "issue_code": {
+            "title": "Issue Code",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "page_type": {
+            "default": "",
+            "title": "Page Type",
+            "type": "string"
+          },
+          "keyword": {
+            "default": "",
+            "title": "Keyword",
+            "type": "string"
+          },
+          "region": {
+            "default": "",
+            "title": "Region",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence"
+          },
+          "source": {
+            "default": "snapshot",
+            "title": "Source",
+            "type": "string"
+          },
+          "recommendation": {
+            "title": "Recommendation",
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confidence"
+          }
+        },
+        "required": [
+          "issue_id",
+          "issue_code",
+          "category",
+          "severity",
+          "url",
+          "evidence",
+          "recommendation"
+        ],
+        "title": "SEOIssue",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "request_id": {
+        "title": "Request Id",
+        "type": "string"
+      },
+      "job_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Job Id"
+      },
+      "status": {
+        "default": "completed",
+        "title": "Status",
+        "type": "string"
+      },
+      "command": {
+        "title": "Command",
+        "type": "string"
+      },
+      "project_id": {
+        "title": "Project Id",
+        "type": "string"
+      },
+      "timestamp": {
+        "title": "Timestamp",
+        "type": "string"
+      },
+      "data": {
+        "default": [],
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Data",
+        "type": "array"
+      },
+      "summary": {
+        "additionalProperties": true,
+        "default": {},
+        "title": "Summary",
+        "type": "object"
+      },
+      "issues": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/SEOIssue"
+        },
+        "title": "Issues",
+        "type": "array"
+      },
+      "warnings": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Warnings",
+        "type": "array"
+      },
+      "errors": {
+        "default": [],
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "title": "Errors",
+        "type": "array"
+      },
+      "metadata": {
+        "additionalProperties": true,
+        "default": {
+          "rules": "1.0"
+        },
+        "title": "Metadata",
+        "type": "object"
+      },
+      "pagination": {
+        "additionalProperties": true,
+        "default": {},
+        "title": "Pagination",
+        "type": "object"
+      },
+      "artifacts": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Artifacts",
+        "type": "array"
+      }
+    },
+    "required": [
+      "command",
+      "project_id"
+    ],
+    "title": "Result",
+    "type": "object"
+  }
+}

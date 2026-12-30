@@ -1,0 +1,14 @@
+project: default
+steps:
+  - action: crawl
+    url: https://example.com/
+    render: static
+    max_pages: 1
+  - action: classify_pages
+  - action: keyword_coverage
+  - action: technical_audit
+  - action: cannibalization
+  - action: content_gap
+  - action: internal_links
+  - action: export_report
+    output: audit.xlsx

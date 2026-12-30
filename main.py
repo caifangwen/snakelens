@@ -1,0 +1,399 @@
+import os, sys, json, threading
+from PySide6.QtWidgets import *
+from PySide6.QtCore import *
+from PySide6.QtGui import *
+from desktop_service import desktop, projects, path, root, DB, export, fmt
+from files import fields
+
+
+class Work(QThread):
+    done = Signal(object)
+    info = Signal(str)
+    error = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+        self.gate = threading.Event()
+        self.gate.set()
+
+    def check(self):
+        self.gate.wait()
+        return not self.isInterruptionRequested()
+
+    def run(self):
+        try:
+            self.done.emit(self.fn(self.info.emit, self.check))
+        except Exception as e:
+            self.error.emit(str(e))
+
+
+class Grid(QAbstractTableModel):
+    def __init__(self, rows):
+        super().__init__()
+        self.rows = rows
+        self.keys = fields(rows)
+
+    def rowCount(self, p=QModelIndex()):
+        return 0 if p.isValid() else len(self.rows)
+
+    def columnCount(self, p=QModelIndex()):
+        return len(self.keys)
+
+    def headerData(self, i, o, role):
+        if role == Qt.DisplayRole:
+            return self.keys[i] if o == Qt.Horizontal else i + 1
+
+    def data(self, i, role):
+        if i.isValid() and role == Qt.DisplayRole:
+            v = self.rows[i.row()].get(self.keys[i.column()])
+            return v if isinstance(v, (int, float)) else fmt(v)[:250]
+
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Website SEO Auditor")
+        self.resize(1380, 860)
+        self.data = {}
+        self.worker = None
+        self.busy = False
+        w = QWidget()
+        self.setCentralWidget(w)
+        layout = QVBoxLayout(w)
+        bar = QHBoxLayout()
+        layout.addLayout(bar)
+        self.project = QComboBox()
+        self.project.addItems(sorted(set(projects() + ["default"])))
+        bar.addWidget(self.project)
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("https://  输入网址，多个地址用空格分隔")
+        bar.addWidget(self.url, 1)
+        for label, fn in [
+            ("开始抓取", self.crawl),
+            ("暂停 / 继续", self.pause),
+            ("停止", self.stop),
+            ("映射关键词", self.map),
+            ("刷新", lambda: self.load()),
+            ("导出", self.save),
+        ]:
+            b = QPushButton(label)
+            b.clicked.connect(fn)
+            bar.addWidget(b)
+            if label == "开始抓取":
+                b.setStyleSheet("background:#007d74;color:white")
+        for group, items in [
+            (
+                "项目",
+                {
+                    "新建": self.new,
+                    "备份 / 复制": self.backup,
+                    "恢复为新项目": self.restore,
+                    "抓取与评分配置": lambda: self.edit("项目配置"),
+                    "手工分类和主题": lambda: self.edit("人工规则"),
+                },
+            ),
+            (
+                "抓取",
+                {
+                    "从文件抓取": lambda: self.import_file("列表"),
+                    "解析 Sitemap 并抓取": lambda: self.crawl("站点地图"),
+                    "继续未完成队列": lambda: self.load("续抓", []),
+                },
+            ),
+            (
+                "导入",
+                {
+                    k: lambda checked=False, k=k: self.import_file(k)
+                    for k in ["关键词映射", "竞品", "GSC", "SERP"]
+                },
+            ),
+            (
+                "操作",
+                {
+                    "编辑当前数据表": lambda: self.edit(self.nav.currentItem().text()),
+                    "选中行转任务": self.tasks,
+                    "AI 分析当前网址": self.ai,
+                    "复制单元格": self.copy,
+                    "切换深色": self.theme,
+                },
+            ),
+        ]:
+            menu = self.menuBar().addMenu(group)
+            for name, fn in items.items():
+                menu.addAction(name, fn)
+        split = QSplitter()
+        layout.addWidget(split)
+        self.nav = QListWidget()
+        split.addWidget(self.nav)
+        mid = QWidget()
+        box = QVBoxLayout(mid)
+        split.addWidget(mid)
+        self.heading = QLabel("项目概览")
+        self.heading.setStyleSheet("font-size:21px;font-weight:600")
+        box.addWidget(self.heading)
+        self.find = QLineEdit()
+        self.find.setPlaceholderText("筛选当前表格的所有列")
+        box.addWidget(self.find)
+        self.proxy = QSortFilterProxyModel()
+        self.proxy.setFilterKeyColumn(-1)
+        self.proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.find.textChanged.connect(self.proxy.setFilterFixedString)
+        self.table = QTableView()
+        box.addWidget(self.table)
+        self.table.setModel(self.proxy)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(-1, Qt.AscendingOrder)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setDefaultSectionSize(160)
+        self.table.verticalHeader().setDefaultSectionSize(35)
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setPlaceholderText("选中记录查看证据")
+        split.addWidget(self.detail)
+        split.setSizes([175, 850, 325])
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(85)
+        self.log.setMaximumBlockCount(150)
+        layout.addWidget(self.log)
+        self.table.selectionModel().currentChanged.connect(self.inspect)
+        self.nav.currentTextChanged.connect(self.display)
+        self.project.currentTextChanged.connect(self.switch_project)
+        QShortcut(QKeySequence.Copy, self.table, activated=self.copy)
+        self.dark = True
+        self.theme()
+        self.load()
+
+    def switch_project(self, name):
+        self.data = {}
+        self.url.clear()
+        self.nav.clear()
+        self.load()
+
+    def theme(self):
+        self.dark = not self.dark
+        bg, fg, panel, alt = (
+            ("#111c2c", "#e7eff6", "#1e3044", "#20394a")
+            if self.dark
+            else ("#f1f5f9", "#19344e", "#ffffff", "#f4f8fb")
+        )
+        self.setStyleSheet(
+            f'QWidget{{font:14px "Microsoft YaHei UI";color:{fg};background:{bg}}}QListWidget,QPlainTextEdit,QTableView,QLineEdit,QPushButton,QComboBox,QHeaderView::section{{background:{panel};border:1px solid #879fb548;border-radius:5px;padding:7px;alternate-background-color:{alt}}}QListWidget{{background:#132d47;color:#d4e6f5}}QListWidget::item{{padding:8px}}QListWidget::item:selected,QPushButton:hover,QMenu::item:selected{{background:#087e78;color:white}}QTableView{{selection-background-color:#12766f;selection-color:white}}'
+        )
+
+    def start(self, fn):
+        if self.busy:
+            return
+        self.busy = True
+        self.project.setDisabled(True)
+        self.menuBar().setDisabled(True)
+        self.statusBar().showMessage("正在处理…")
+        w = self.worker = Work(fn)
+        w.info.connect(self.log.appendPlainText)
+        w.done.connect(self.ready)
+        w.error.connect(self.failed)
+        w.finished.connect(self.finish)
+        w.start()
+
+    def finish(self):
+        self.busy = False
+        self.project.setEnabled(True)
+        self.menuBar().setEnabled(True)
+
+    def failed(self, msg):
+        self.statusBar().showMessage("失败")
+        self.log.appendPlainText(msg)
+        QMessageBox.warning(self, "操作失败", msg)
+
+    def load(self, op="", arg=None):
+        name = self.project.currentText()
+        self.start(lambda log, control: desktop(name, op, arg, log, control))
+
+    def ready(self, data):
+        self.statusBar().showMessage("已完成  ·  " + str(root))
+        if data is None:
+            return
+        self.data = data
+        if not self.nav.count():
+            self.nav.addItems(list(data))
+            self.nav.setCurrentRow(0)
+        else:
+            self.display(self.nav.currentItem().text())
+
+    def display(self, name):
+        self.find.clear()
+        self.detail.clear()
+        self.grid = Grid(self.data.get(name, []))
+        self.proxy.setSourceModel(self.grid)
+        self.heading.setText(name + "   ·   " + str(len(self.grid.rows)) + " 条")
+        if self.grid.keys:
+            self.table.setColumnWidth(0, 340 if self.grid.keys[0] == "URL" else 190)
+        if not self.grid.rows:
+            self.detail.setPlainText("暂无记录。请抓取页面或导入对应数据。")
+
+    def inspect(self, i):
+        if not i.isValid():
+            return
+        x = self.grid.rows[self.proxy.mapToSource(i).row()]
+        self.detail.setPlainText(json.dumps(x, ensure_ascii=False, indent=2))
+        if x.get("URL"):
+            self.url.setText(x["URL"])
+
+    def copy(self):
+        i = self.table.currentIndex()
+        if i.isValid():
+            QApplication.clipboard().setText(
+                fmt(
+                    self.grid.rows[self.proxy.mapToSource(i).row()].get(
+                        self.grid.keys[i.column()]
+                    )
+                )
+            )
+
+    def new(self, source=None):
+        if isinstance(source, bool):
+            source = None
+        name, ok = QInputDialog.getText(self, "项目", "新项目名称")
+        if ok:
+            try:
+                dest = path(name)
+                if dest.exists():
+                    raise ValueError("名称已存在")
+                if source:
+                    DB(source).backup(dest)
+                self.project.addItem(name)
+                self.project.setCurrentText(name)
+            except Exception as e:
+                self.failed(str(e))
+
+    def backup(self):
+        f = QFileDialog.getSaveFileName(self, "保存新副本", "", "SQLite (*.db)")[0]
+        if f and not os.path.exists(f):
+            self.load("备份", f)
+
+    def restore(self):
+        f = QFileDialog.getOpenFileName(self, "恢复", "", "SQLite (*.db)")[0]
+        if f:
+            self.new(f)
+
+    def crawl(self, op=False):
+        if self.url.text().strip():
+            self.load(op or "抓取", self.url.text().split())
+
+    def pause(self):
+        if self.busy:
+            g = self.worker.gate
+            g.clear() if g.is_set() else g.set()
+
+    def stop(self):
+        if self.busy:
+            self.worker.requestInterruption()
+            self.worker.gate.set()
+
+    def closeEvent(self, e):
+        if self.busy:
+            self.stop()
+            e.ignore()
+            self.statusBar().showMessage("等待当前操作结束后请再关闭")
+
+    def map(self):
+        if not self.url.text():
+            return self.failed("请先输入或选中网址")
+        t, ok = QInputDialog.getMultiLineText(self, "映射", "每行一个核心关键词")
+        if ok:
+            self.load("映射", (self.url.text(), t))
+
+    def import_file(self, k):
+        f = QFileDialog.getOpenFileName(self, "导入", "", "数据 (*.xlsx *.csv *.txt)")[
+            0
+        ]
+        if f:
+            self.load(k, f) if k == "列表" else self.load("导入", (k, f))
+
+    def edit(self, k):
+        if k not in [
+            "关键词映射",
+            "竞品",
+            "GSC",
+            "SERP",
+            "优化任务",
+            "人工规则",
+            "项目配置",
+        ]:
+            return self.failed("请选择映射、竞品、GSC、SERP 或优化任务")
+        obj = self.data[k][0] if k in ("人工规则", "项目配置") else self.data[k]
+        d = QInputDialog(self)
+        d.setOption(QInputDialog.UsePlainTextEditForTextInput)
+        d.setLabelText(k + " · JSON 保存将替换当前配置或表格，勿填密钥")
+        d.setTextValue(json.dumps(obj, ensure_ascii=False, indent=2))
+        d.resize(760, 590)
+        if d.exec():
+            try:
+                v = json.loads(d.textValue())
+                if k in ("人工规则", "项目配置"):
+                    self.load("人工" if k == "人工规则" else "配置", v)
+                else:
+                    self.load("编辑", (k, v))
+            except Exception as e:
+                self.failed(str(e))
+
+    def tasks(self):
+        rows = [
+            self.grid.rows[self.proxy.mapToSource(i).row()]
+            for i in self.table.selectionModel().selectedRows()
+        ]
+        self.load("任务", [x for x in rows if x.get("URL")])
+
+    def ai(self):
+        key, ok = QInputDialog.getText(
+            self,
+            "发送到配置的 AI 接口，可能收费",
+            "将发送当前页面正文、映射与评分。输入一次性 Key 确认",
+            QLineEdit.Password,
+        )
+        if ok and key:
+            self.load("AI", (self.url.text(), key, self.data))
+
+    def save(self):
+        if not self.data:
+            return
+        f = QFileDialog.getSaveFileName(
+            self,
+            "导出",
+            "SEO.xlsx",
+            "Excel (*.xlsx);;当前筛选 CSV (*.csv);;JSON (*.json);;HTML (*.html)",
+        )[0]
+        if f:
+            data = self.data
+            if f.lower().endswith(".csv"):
+                data = {
+                    self.nav.currentItem().text(): [
+                        self.grid.rows[
+                            self.proxy.mapToSource(self.proxy.index(i, 0)).row()
+                        ]
+                        for i in range(self.proxy.rowCount())
+                    ]
+                }
+            self.start(lambda log, check: export(f, data) and None)
+
+
+if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+    app = QApplication(sys.argv)
+    window = Window()
+    window.show()
+    if "--smoke" in sys.argv:
+
+        def verify():
+            if window.busy:
+                QTimer.singleShot(100, verify)
+            else:
+                app.exit(0 if window.data and window.nav.count() > 15 else 1)
+
+        QTimer.singleShot(200, verify)
+    sys.exit(app.exec())
