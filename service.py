@@ -5,7 +5,8 @@ from models import Input, Result, SEOIssue
 from reports import build, DEFAULT, clean, coverage
 from crawl import run
 from files import parse, read, export, fmt
-import jobs, optimization, google_search
+import advice
+import jobs, optimization, google_search, model_manager
 
 VIEWS = dict(
     serpstats="SERP分布",
@@ -93,6 +94,9 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
         if q.dry_run:
             r.data = [dict(action=cmd, project=q.project)]
             return r
+        if cmd.startswith("models "):
+            r.data = model_manager.manage(cmd.split()[1], q.model_id, log, control)
+            return r
         if cmd == "project list":
             r.data = [dict(project_id=x) for x in projects()][
                 q.offset : q.offset + q.limit
@@ -104,6 +108,10 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 r.job_id = r.data[0]["job_id"]
                 r.status = r.data[0]["status"]
             return r
+        if cmd == "ai analyze" and (not q.allow_ai or q.background):
+            return r.fail(
+                10, "需要本次明确指定 --allow-ai 服务名或兼容接口完整地址，仅支持前台"
+            )
         if q.background:
             r.job_id = jobs.start(cmd, q)
             r.status = "queued"
@@ -198,6 +206,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                     增量=q.incremental,
                     深度=q.depth or (2 if action == "website" else 0),
                     上限=q.max_pages,
+                    并发=q.concurrency,
                     模式={"auto": "自动", "static": "静态", "dynamic": "动态"}[
                         q.render
                     ],
@@ -271,6 +280,14 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             data = build(source, True, progress)
             for rec in data["页面清单"]:
                 rec["page_id"] = f"{q.project}.{rec['版本']}"
+            if cmd == "ai analyze":
+                provider = c["AI服务"]
+                expected = advice.endpoint(c) if provider == "兼容接口" else provider
+                if expected != q.allow_ai:
+                    return r.fail(10, "授权目标与当前配置不一致")
+                key = os.getenv("SEO_AI_KEY", "") if provider != "Ollama" else ""
+                r.data = [advice.suggest(db, c, q.url, key, data)]
+                return r
             if gui:
                 return data
             if cmd == "tasks update":
@@ -400,6 +417,12 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             return r
     except (ValueError, KeyError, TypeError) as e:
         return r.fail(2, str(e)[:300])
+    except advice.AIPermission as exc:
+        return r.fail(10, str(exc))
+    except advice.AIFailure as exc:
+        return r.fail(5, str(exc))
+    except model_manager.ModelError as exc:
+        return r.fail(9, str(exc))
     except google_search.AuthorizationError as exc:
         return r.fail(10, str(exc))
     except google_search.SourceError as exc:

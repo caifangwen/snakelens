@@ -11,7 +11,9 @@ with tempfile.TemporaryDirectory(prefix="中文 GUI ") as home:
         timeout=90,
     )
 for name, target in [("模板", "templates"), ("examples", "examples")]:
-    shutil.copytree(name, dest / target, dirs_exist_ok=True)
+    shutil.copytree(
+        name, dest / target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("~$*")
+    )
 docs = dest / "docs"
 docs.mkdir(exist_ok=True)
 for f in [
@@ -33,11 +35,9 @@ for item in meta.distributions():
             target = licenses / name
             target.mkdir(exist_ok=True)
             shutil.copy2(f.locate(), target / f.name)
-archive=Path("WebsiteSEOAuditor_Windows_x64.zip")
-pending=Path("build")/archive.name
-with zipfile.ZipFile(
-    pending, "w", zipfile.ZIP_DEFLATED, compresslevel=4
-) as z:
+archive = Path("WebsiteSEOAuditor_Windows_x64.zip")
+pending = Path("build") / archive.name
+with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
     for f in dest.rglob("*"):
         if f.is_file():
             z.write(f, f.relative_to(dest.parent))
@@ -45,4 +45,4 @@ with zipfile.ZipFile(pending) as z:
     assert z.testzip() is None
     print("ZIP CRC OK", len(z.namelist()))
 
-os.replace(pending,archive)
+os.replace(pending, archive)

@@ -1,5 +1,5 @@
 from service import *
-from advice import suggest
+from advice import suggest, endpoint, PROVIDERS
 
 
 def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
@@ -17,6 +17,8 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                     isinstance(DEFAULT[k], (int, float)) and isinstance(v, (int, float))
                 ):
                     raise ValueError("配置格式错误 " + k)
+            if type(c["并发"]) is not int or not 1 <= c["并发"] <= 8 or c["间隔"] < 0:
+                raise ValueError("并发数须为 1 至 8 的整数，间隔不能为负")
             if not 0 < c["主题阈值"] <= 1:
                 raise ValueError("主题阈值范围为 (0,1]")
             for w in c["权重"].values():
@@ -26,6 +28,15 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                 re.compile(expr)
             if "?" in c["AI地址"] or "@" in c["AI地址"]:
                 raise ValueError("AI 地址不可携带凭据或查询参数")
+            if c["AI服务"] not in PROVIDERS:
+                raise ValueError("服务请选择 " + " / ".join(PROVIDERS))
+            if c["每百万Token价格"] and (
+                len(c["每百万Token价格"]) != 2
+                or not all(
+                    type(v) in (float, int) and v >= 0 for v in c["每百万Token价格"]
+                )
+            ):
+                raise ValueError("价格格式为 [输入单价, 输出单价]")
             db.put(op, c)
         elif op == "人工":
             if not isinstance(arg, dict) or not all(
@@ -62,7 +73,9 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                 db, ids, status, build(db, True) if status == "已验证" else None
             )
         elif op == "AI":
-            url, key, report = arg
+            url, key, report, target = arg
+            if endpoint(c) != target:
+                raise ValueError("接口已变化，请重新确认")
             suggest(db, c, url, key, report)
         elif op in ("抓取", "续抓", "站点地图", "列表"):
             urls = [x["URL"] for x in read(arg)] if op == "列表" else arg

@@ -73,6 +73,13 @@
         "title": "Timeout",
         "type": "integer"
       },
+      "concurrency": {
+        "default": 2,
+        "maximum": 8,
+        "minimum": 1,
+        "title": "Concurrency",
+        "type": "integer"
+      },
       "max_pages": {
         "default": 50,
         "maximum": 500,
@@ -143,6 +150,11 @@
         "title": "After",
         "type": "integer"
       },
+      "model_id": {
+        "default": "",
+        "title": "Model Id",
+        "type": "string"
+      },
       "site": {
         "default": "",
         "title": "Site",
@@ -156,6 +168,11 @@
       "end_date": {
         "default": "",
         "title": "End Date",
+        "type": "string"
+      },
+      "allow_ai": {
+        "default": "",
+        "title": "Allow Ai",
         "type": "string"
       },
       "allow_google": {

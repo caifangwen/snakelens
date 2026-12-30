@@ -17,6 +17,7 @@ class Input(BaseModel):
     fields: list[str] = []
     render: str = Field("auto", pattern="^(auto|static|dynamic)$")
     timeout: int = Field(18, ge=1, le=180)
+    concurrency: int = Field(2, ge=1, le=8, strict=True)
     max_pages: int = Field(50, ge=1, le=500)
     depth: int = Field(0, ge=0, le=12)
     incremental: bool = False
@@ -29,9 +30,11 @@ class Input(BaseModel):
     task_status: str = ""
     before: int = Field(0, ge=0)
     after: int = Field(0, ge=0)
+    model_id: str = ""
     site: str = ""
     start_date: str = ""
     end_date: str = ""
+    allow_ai: str = ""
     allow_google: bool = False
     split_date: str = ""
     days: int = Field(28, ge=1, le=3660)

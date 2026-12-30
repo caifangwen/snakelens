@@ -41,6 +41,7 @@ class Step(Strict):
     render: str = "auto"
     depth: int = 0
     timeout: int = 18
+    concurrency: int = 2
     max_pages: int = 50
     incremental: bool = False
     cache_only: bool = False
@@ -108,6 +109,7 @@ def parse(q):
                     "depth",
                     "timeout",
                     "max_pages",
+                    "concurrency",
                     "incremental",
                     "cache_only",
                     "force_refresh",

@@ -6,6 +6,7 @@ TOOLS = {
     "get_score_breakdown": "breakdown list",
     "near_duplicate_pages": "near list",
     "related_pages": "related list",
+    "list_local_models": "models list",
     "semantic_analysis": "semantic analyze",
     "analyze_content_quality": "quality analyze",
     "validate_schema": "validation list",
@@ -149,6 +150,7 @@ def server(read_only=False):
             url: str,
             project: str = "default",
             max_pages: int = 20,
+            concurrency: int = 2,
             incremental: bool = False,
         ) -> Result:
             return execute(
@@ -158,6 +160,7 @@ def server(read_only=False):
                     url=url,
                     background=True,
                     max_pages=min(max_pages, 50),
+                    concurrency=min(concurrency, 4),
                     force_refresh=not incremental,
                     incremental=incremental,
                     render="static",

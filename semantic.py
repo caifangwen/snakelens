@@ -1,29 +1,41 @@
 from functools import lru_cache
-from store import root
+from model_manager import active, folder, installed
 import re
 
 
 def available():
-    return all((root / "model" / x).is_file() for x in ("tokenizer.json", "model.onnx"))
+    return installed(active())
 
 
 @lru_cache(maxsize=1)
-def encoder():
+def encoder(key):
     import onnxruntime as ort
     from tokenizers import Tokenizer
 
-    t = Tokenizer.from_file(str(root / "model/tokenizer.json"))
-    t.enable_truncation(max_length=128)
+    t = Tokenizer.from_file(str(folder(key) / "tokenizer.json"))
+    if hasattr(t, "compile"):
+        from tokenizers import Truncation
+
+        t.padding = None
+        t.truncation = Truncation(max_length=128)
+        t = t.compile()
+    else:
+        t.no_padding()
+        t.enable_truncation(max_length=128)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
     return t, ort.InferenceSession(
-        str(root / "model/model.onnx"), providers=["CPUExecutionProvider"]
+        str(folder(key) / "model.onnx"),
+        providers=["CPUExecutionProvider"],
+        sess_options=options,
     )
 
 
 @lru_cache(maxsize=4096)
-def embed(text):
+def embed(text, key):
     import numpy as np
 
-    t, m = encoder()
+    t, m = encoder(key)
     e = t.encode(text)
     feed = {
         "input_ids": e.ids,
@@ -35,7 +47,7 @@ def embed(text):
         {a.name: np.asarray([feed[a.name]], dtype=np.int64) for a in m.get_inputs()},
     )[0][0]
     if x.ndim == 2:
-        x = x.mean(axis=0)
+        x = np.average(x, axis=0, weights=np.asarray(e.attention_mask))
     return x / max(1e-10, np.linalg.norm(x))
 
 
@@ -44,11 +56,12 @@ def similarity(keyword, body):
     pieces = [s[i : i + 320] for s in parts for i in range(0, len(s), 320)]
     if not pieces:
         return {}
-    v = embed(keyword)
-    score, pos = max((float(v @ embed(p)), i) for i, p in enumerate(pieces))
+    key = active()
+    v = embed(keyword, key)
+    score, pos = max((float(v @ embed(p, key)), i) for i, p in enumerate(pieces))
     return dict(
         语义分=round(score, 4),
         片段序号=pos + 1,
         匹配片段=pieces[pos],
-        来源模型="本地 ONNX · mean pooling",
+        来源模型=key + " · ONNX · mean pooling",
     )

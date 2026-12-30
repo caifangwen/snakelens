@@ -5,6 +5,10 @@ import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
 from analysis import extract
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock, BoundedSemaphore
+from collections import defaultdict
+from contextlib import nullcontext
 
 DEFAULT = dict(
     站点="",
@@ -19,6 +23,7 @@ DEFAULT = dict(
     深度=0,
     上限=100,
     间隔=1,
+    并发=2,
     超时=18,
     重试=1,
     包含="",
@@ -33,6 +38,11 @@ DEFAULT = dict(
     权重={},
     阈值=88,
     GSC资源="",
+    AI服务="兼容接口",
+    AI温度=0.2,
+    AI上限=1500,
+    AI超时=60,
+    每百万Token价格=[],
     AI地址="",
     模型="",
     提示="根据证据列出原文、区域、建议、理由、优先级及置信度。",
@@ -60,7 +70,10 @@ class Client:
     def __init__(self, c):
         self.c = c
         self.rules = {}
-        self.last = 0
+        self.last = defaultdict(float)
+        self.gates = defaultdict(Lock)
+        self.policies = defaultdict(Lock)
+        self.browsers = BoundedSemaphore(2)
 
     def request(self, url, robots=False, conditional=None):
         c = self.c
@@ -76,8 +89,8 @@ class Client:
                 c["允许本机"] and ip.is_loopback
             ):
                 raise ValueError("地址受限")
-        if not robots:
-            if origin not in self.rules:
+        with self.policies[origin] if not robots else nullcontext():
+            if not robots and origin not in self.rules:
                 status, h, b = self.request(origin + "/robots.txt", True)
                 if status not in (200, 404, 410):
                     raise ValueError("robots.txt HTTP " + str(status))
@@ -86,10 +99,22 @@ class Client:
                     b.decode("utf8", "replace").splitlines() if status == 200 else []
                 )
                 self.rules[origin] = rp
-            if not self.rules[origin].can_fetch(c["UA"], url):
+            if not robots and not self.rules[origin].can_fetch(c["UA"], url):
                 raise ValueError("robots.txt 禁止")
-        time.sleep(max(0, self.last + c["间隔"] - time.monotonic()))
-        self.last = time.monotonic()
+        delay = c["间隔"]
+        if not robots:
+            policy = self.rules[origin]
+            rate = policy.request_rate(c["UA"])
+            delay = max(
+                delay,
+                policy.crawl_delay(c["UA"]) or 0,
+                rate.seconds / rate.requests if rate and rate.requests else 0,
+            )
+        if delay > 120:
+            raise ValueError("站点规定的抓取间隔超过 120 秒，已跳过")
+        with self.gates[origin]:
+            time.sleep(max(0, self.last[origin] + delay - time.monotonic()))
+            self.last[origin] = time.monotonic()
         ip = str(next((i for i in ips if i.version == 4), ips[0]))
         pool = (
             urllib3.HTTPSConnectionPool(
@@ -223,16 +248,12 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
     if urls:
         seeds = list(dict.fromkeys(clean(x) for x in urls))
         db.reset_queue(seeds)
-    for i in range(c["上限"]):
-        if not control():
-            break
-        row = db.sql(
-            "select url,depth from queue where state='等待' order by rowid limit 1"
-        )
-        if not row:
-            break
-        url, d = row[0]
-        log(str(i + 1) + "  " + url)
+    width = c.get("并发", 1)
+    if type(width) is not int or not 1 <= width <= 8:
+        raise ValueError("并发数必须为 1 至 8 的整数")
+
+    def fetch_one(row):
+        url, d = row
         raw = dom = ""
         children = []
         data = dict(URL=url)
@@ -297,7 +318,8 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
                 )
                 < 100
             ):
-                dom = client.render(final, raw)
+                with client.browsers:
+                    dom = client.render(final, raw)
             data["渲染"] = bool(dom)
             data.update(extract(final, dom or raw, c, db.get("人工", {}).get(url, {})))
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
@@ -314,16 +336,33 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
                         children.append((x, d + 1))
         except Exception as exc:
             data["错误"] = str(exc)[:400]
-            log(data["错误"])
-        db.commit_page(url, raw, dom, data, children if "错误" not in data else [])
+        return url, raw, dom, data, children if "错误" not in data else []
 
-        if progress:
-            counts = dict(db.sql("select state,count(*) from queue group by state"))
-            progress(
-                dict(
-                    stage="抓取",
-                    processed=i + 1,
-                    pending=counts.get("等待", 0),
-                    errors=counts.get("失败", 0),
-                )
+    completed = 0
+    with ThreadPoolExecutor(max_workers=width, thread_name_prefix="crawler") as pool:
+        while completed < c["上限"] and control():
+            rows = db.sql(
+                "select url,depth from queue where state='等待' order by rowid limit ?",
+                min(width, c["上限"] - completed),
             )
+            if not rows:
+                break
+            for i, (url, _) in enumerate(rows, completed + 1):
+                log(f"{i}  {url}")
+            for item in pool.map(fetch_one, rows):
+                if "错误" in item[3]:
+                    log(item[3]["错误"])
+                db.commit_page(*item)
+                completed += 1
+                if progress:
+                    counts = dict(
+                        db.sql("select state,count(*) from queue group by state")
+                    )
+                    progress(
+                        dict(
+                            stage="抓取",
+                            processed=completed,
+                            pending=counts.get("等待", 0),
+                            errors=counts.get("失败", 0),
+                        )
+                    )

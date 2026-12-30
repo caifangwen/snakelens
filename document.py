@@ -24,6 +24,11 @@ write(
 - --format json、jsonl、csv、markdown、table、xlsx、html。默认 JSON。--output 可指定本地文件。综合报告用 report export --output report.xlsx，也支持 .json、.html。--dry-run 返回操作名。--fail-on-severity high 或 medium 使本页匹配问题返回 1。
 - --async 在独立进程运行，jobs status/result/pause/resume/cancel --job-id 配合同一项目。暂停取消在抓取页之间生效，其他计算阶段可能继续到完成。--async 的结果存于 jobs result。进度包含最近 30 条日志、阶段和处理量。jobs retry --job-id 可重试失败、部分成功或已取消任务。全站任务重试将重新发起抓取。
 - 退出码 0 成功，1 执行失败或严重性门槛，2 参数错误，3 抓取失败，4 项目缺失，5 缓存不可用，6 部分成功，7 取消，8 文件或数据库错误，9 模型不可用，10 授权或权限错误。部分网络或库异常可能落入通用错误。内容问题本身不导致失败。
+## 抓取、模型和 AI
+- crawl page / website / sitemap / resume 可指定 --concurrency 1 至 8。每个站点独立限速，动态浏览器同时最多两个。暂停与停止在当前批次结束后生效。
+- models list 查看状态。models install --model-id multilingual 或 english 会下载、校验并试运行，然后对当前数据目录所有项目生效。models select --model-id custom 可使用自备模型。models disable 停用，保留文件。
+- semantic analyze --url https://example.com/ --keywords "documentation" 仅用已有快照。输出语义分与证据片段，词频单独列出。
+- ai analyze --url https://example.com/ --allow-ai Claude 需要项目配置 AI服务、模型与环境变量 SEO_AI_KEY。每次都要明确授权目标。兼容接口需传完整地址匹配，Ollama 使用固定回环地址且无需密钥。不会将密钥写入项目或 CLI 参数。可能产生费用，仅使用可信服务。
 ## 分析和复检
 - crawl page / website --incremental 尝试发送静态 HTTP 验证标头，304 时复用原文，保留本次实际响应状态。--render static 用于明确选择静态抓取。
 - history compare --url URL 默认比较最近两版，--before 1 --after 3 可指定 snapshot ID。原始区域取自快照，当前规则开头的字段采用同一份最新配置与词表重算。
@@ -53,7 +58,7 @@ write(
     "MCP_TOOLS.md",
     """# 本地 stdio
 启动 seo.exe mcp serve --transport stdio。--read-only 隐藏写工具。无 HTTP 端口。examples/mcp.json 展示 mcpServers 结构，供 Claude Desktop 或 Cursor 的本地配置参考。Codex 用 examples/codex.toml。Claude Code 可尝试 claude mcp add --transport stdio seo -- "D:\\Tools\\WebsiteSEOAuditor\\seo.exe" mcp serve。先改为实际绝对路径，合并已有配置。客户端版本未逐一联调，实际验证对象为官方 Python SDK。
-查询工具使用 project、url、limit、offset、fields，默认 25 行，上限 100，读取快照。抓取工具使用 url、project、max_pages（最多 50），静态访问，返回 job_id。任务工具用 job_id、project。关键词工具接收字符串数组 keywords 和 url，追加映射，不能读取本地路径。报告使用自动文件名。compare_pages 与 compare_snapshots 按 before 和 after 版本号比较同一 URL，省略则取最近两个版本。compare_gsc_periods 按 split_date 和 days 对比已有搜索数据，不会联网。create_optimization_tasks 按 URL 追加任务。generate_recommendations 返回规则机会。语义工具缺模型返回 9。Schema 校验仅检查 JSON-LD 基本结构。工具输出 Result，错误看 errors 或 MCP isError。
+查询工具使用 project、url、limit、offset、fields，默认 25 行，上限 100，读取快照。抓取工具使用 url、project、max_pages（最多 50），静态访问，返回 job_id。concurrency 最多 4。list_local_models 只读模型状态，安装和调用外部 AI 不经 MCP。任务工具用 job_id、project。关键词工具接收字符串数组 keywords 和 url，追加映射，不能读取本地路径。报告使用自动文件名。compare_pages 与 compare_snapshots 按 before 和 after 版本号比较同一 URL，省略则取最近两个版本。compare_gsc_periods 按 split_date 和 days 对比已有搜索数据，不会联网。create_optimization_tasks 按 URL 追加任务。generate_recommendations 返回规则机会。语义工具缺模型返回 9。Schema 校验仅检查 JSON-LD 基本结构。工具输出 Result，错误看 errors 或 MCP isError。
 资源 seo://projects 和 seo://projects/{project_id}，后者可追加 /urls、/keywords、/issues、/tasks、/reports（历史记录）。资源只取首页，分页请使用工具。list_urls 的 page_id 可用于 seo://pages/{page_id}/audit、/content、/keywords，ID 定位 URL，结果基于最新快照。seo://jobs/{job_id} 返回状态。
 ## 工具与服务
 """
@@ -66,4 +71,5 @@ for k, v in dict(
 ).items():
     write("模板/" + k + ".json", json.dumps(v, ensure_ascii=False, indent=2))
 write("模板/prompt.txt", DEFAULT["提示"])
-export("模板/实测报告.xlsx", build(DB("real.db")))
+if not Path("模板/~$实测报告.xlsx").exists():
+    export("模板/实测报告.xlsx", build(DB("real.db")))

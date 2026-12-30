@@ -41,7 +41,15 @@ with tempfile.TemporaryDirectory(prefix="中文 任务 ") as home:
 
     wait()
     assert w.data["审计评分"] == call("audit", "website")["data"]
+    assert len(w.overview.chart.items) > 0
+    w.overview.chart.selected.emit("审计评分", w.overview.chart.items[0][0])
+    assert w.nav.currentItem().text() == "审计评分"
+    assert w.proxy.rowCount() > 0
+    w.find.clear()
+    w.table.hideColumn(1)
+    w.nav.setCurrentRow(0)
     w.nav.setCurrentRow(list(w.data).index("审计评分"))
+    assert w.table.isColumnHidden(1)
     app.processEvents()
     assert w.grid.rowCount() == 3
     w.service_view("gsc compare", "GSC 时段对比", split_date="2026-10-01", days=7)

@@ -32,6 +32,7 @@ GROUPS = dict(
     audit="page website",
     content="audit",
     semantic="analyze",
+    models="list install select disable",
     cannibalization="analyze",
     competitors="import analyze",
     intent="analyze",
@@ -45,7 +46,7 @@ GROUPS = dict(
     searchdata="list",
     queries="list",
     opportunities="list",
-    ai="list",
+    ai="list analyze",
     tasks="list create update verify",
     history="list compare",
     report="export",
@@ -114,6 +115,7 @@ def factory(cmd):
         output_path: str = typer.Option("", "--output"),
         render: str = "auto",
         timeout: int = 18,
+        concurrency: int = 2,
         max_pages: int = 50,
         depth: int = 0,
         limit: int = 100,
@@ -121,9 +123,11 @@ def factory(cmd):
         fields: str = "",
         before: int = 0,
         after: int = 0,
+        model_id: str = "",
         site: str = "",
         start_date: str = "",
         end_date: str = "",
+        allow_ai: str = "",
         allow_google: bool = False,
         split_date: str = "",
         days: int = 28,
@@ -207,7 +211,7 @@ def factory(cmd):
     if base == "crawl" or cmd == "audit page":
         enabled |= {"render", "timeout", "verbose", "max_pages"}
         if base == "crawl":
-            enabled |= {"urls_file", "depth", "incremental"}
+            enabled |= {"urls_file", "depth", "incremental", "concurrency"}
         if verb == "page":
             enabled |= {"cache_only", "force_refresh"}
     if base in ("audit", "technical", "keywords", "opportunities", "coverage"):
@@ -223,6 +227,14 @@ def factory(cmd):
     if base not in ("jobs", "project", "config"):
         enabled.add("background")
 
+    if base == "models":
+        enabled = {"format", "dry_run"}
+        if verb in ("install", "select"):
+            enabled.add("model_id")
+        if verb == "install":
+            enabled.add("verbose")
+    if cmd == "ai analyze":
+        enabled = {"url", "project", "allow_ai", "dry_run"}
     if cmd == "gsc sync":
         enabled = {
             "project",

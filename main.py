@@ -4,6 +4,7 @@ from PySide6.QtCore import *
 from PySide6.QtGui import *
 from desktop_service import desktop, projects, path, root, DB, export, fmt
 from files import fields
+from dashboard import Overview
 from service import execute, Input
 
 
@@ -140,6 +141,21 @@ class Window(QMainWindow):
                 },
             ),
             (
+                "本地模型",
+                {
+                    "查看模型状态": lambda: self.model_action("list"),
+                    "下载并使用多语言模型 (127.5 MB)": lambda: self.model_action(
+                        "install", "multilingual"
+                    ),
+                    "下载并使用英文模型 (23.5 MB)": lambda: self.model_action(
+                        "install", "english"
+                    ),
+                    "使用自备模型": lambda: self.model_action("select", "custom"),
+                    "停用语义推理": lambda: self.model_action("disable"),
+                    "分析当前网址的语义": self.analyze_semantics,
+                },
+            ),
+            (
                 "工具",
                 {
                     "AI 分析当前网址": self.ai,
@@ -151,7 +167,9 @@ class Window(QMainWindow):
             menu = self.menuBar().addMenu(group)
             for name, fn in items.items():
                 menu.addAction(name, fn)
-        split = QSplitter()
+        self.settings = QSettings(str(root / "layout.ini"), QSettings.IniFormat)
+        self.view_name = ""
+        split = self.split = QSplitter()
         layout.addWidget(split)
         self.nav = QListWidget()
         split.addWidget(self.nav)
@@ -161,6 +179,8 @@ class Window(QMainWindow):
         self.heading = QLabel("项目概览")
         self.heading.setStyleSheet("font-size:21px;font-weight:600")
         box.addWidget(self.heading)
+        self.overview = Overview(self.drill)
+        box.addWidget(self.overview)
         self.find = QLineEdit()
         self.find.setPlaceholderText("筛选当前表格的所有列")
         box.addWidget(self.find)
@@ -171,6 +191,12 @@ class Window(QMainWindow):
         self.table = QTableView()
         box.addWidget(self.table)
         self.table.setModel(self.proxy)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.row_menu)
+        header = self.table.horizontalHeader()
+        header.setSectionsMovable(True)
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self.columns_menu)
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(-1, Qt.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -192,9 +218,65 @@ class Window(QMainWindow):
         self.nav.currentTextChanged.connect(self.display)
         self.project.currentTextChanged.connect(self.switch_project)
         QShortcut(QKeySequence.Copy, self.table, activated=self.copy)
-        self.dark = True
+        self.dark = not self.settings.value("dark", False, type=bool)
+        if self.settings.contains("geometry"):
+            self.restoreGeometry(self.settings.value("geometry"))
+        if self.settings.contains("split"):
+            self.split.restoreState(self.settings.value("split"))
         self.theme()
         self.load()
+
+    def row_menu(self, position):
+        idx = self.table.indexAt(position)
+        if not idx.isValid():
+            return
+        if not self.table.selectionModel().isSelected(idx):
+            self.table.setCurrentIndex(idx)
+        row = self.grid.rows[self.proxy.mapToSource(idx).row()]
+        menu = QMenu(self)
+        menu.addAction(
+            "复制单元格",
+            lambda: QApplication.clipboard().setText(
+                fmt(row.get(self.grid.keys[idx.column()]))
+            ),
+        )
+        menu.addAction(
+            "复制行 JSON",
+            lambda: QApplication.clipboard().setText(
+                json.dumps(row, ensure_ascii=False)
+            ),
+        )
+        if row.get("URL"):
+            menu.addAction(
+                "复制网址", lambda: QApplication.clipboard().setText(row["URL"])
+            )
+            menu.addAction("选中行转任务", self.tasks)
+        menu.exec(self.table.viewport().mapToGlobal(position))
+
+    def columns_menu(self, pos):
+        header = self.table.horizontalHeader()
+        menu = QMenu(self)
+        menu.addAction(
+            "显示全部列",
+            lambda: [self.table.showColumn(i) for i in range(len(self.grid.keys))],
+        )
+        for i, k in enumerate(self.grid.keys):
+            item = menu.addAction(str(k))
+            item.setCheckable(True)
+            item.setChecked(not self.table.isColumnHidden(i))
+            item.toggled.connect(
+                lambda checked, index=i: self.table.setColumnHidden(index, not checked)
+            )
+        menu.exec(header.mapToGlobal(pos))
+
+    def store_columns(self):
+        if self.view_name and self.grid.keys:
+            self.settings.setValue(
+                "headers/" + self.view_name, self.table.horizontalHeader().saveState()
+            )
+            self.settings.setValue(
+                "schema/" + self.view_name, json.dumps(self.grid.keys)
+            )
 
     def switch_project(self, name):
         self.data = {}
@@ -263,14 +345,60 @@ class Window(QMainWindow):
         else:
             self.display(self.nav.currentItem().text())
 
+    def analyze_semantics(self):
+        url = self.url.text().strip()
+        if not url:
+            return self.failed("请选中已抓取并完成映射的页面")
+        self.service_view("semantic analyze", "语义分析", url=url)
+
+    def model_action(self, action, key=""):
+        if (
+            action == "install"
+            and QMessageBox.question(
+                self,
+                "模型下载",
+                "将从 Hugging Face 下载并校验缺少的文件，启用后对所有项目生效。不会发送页面内容。",
+            )
+            != QMessageBox.Yes
+        ):
+            return
+
+        def work(log, control):
+            result = execute("models " + action, Input(model_id=key), log, control)
+            if result.errors:
+                raise ValueError(result.errors[0]["message"])
+            if result.status == "cancelled":
+                return None
+            return ("模型管理", result.data)
+
+        self.start(work)
+
+    def drill(self, name, value):
+        items = self.nav.findItems(name, Qt.MatchExactly)
+        if items:
+            self.nav.setCurrentItem(items[0])
+            self.find.setText(value)
+
     def display(self, name):
+        self.overview.setVisible(name == "概览")
+        if name == "概览":
+            self.overview.refresh(self.data)
         self.find.clear()
         self.detail.clear()
+        self.store_columns()
+        self.view_name = name
         self.grid = Grid(self.data.get(name, []))
         self.proxy.setSourceModel(self.grid)
         self.heading.setText(name + "   ·   " + str(len(self.grid.rows)) + " 条")
         if self.grid.keys:
             self.table.setColumnWidth(0, 340 if self.grid.keys[0] == "URL" else 190)
+            if self.settings.value("schema/" + name, "") == json.dumps(self.grid.keys):
+                self.table.horizontalHeader().restoreState(
+                    self.settings.value("headers/" + name)
+                )
+            else:
+                for i in range(len(self.grid.keys)):
+                    self.table.showColumn(i)
         if not self.grid.rows:
             self.detail.setPlainText("暂无记录。请抓取页面或导入对应数据。")
 
@@ -338,6 +466,12 @@ class Window(QMainWindow):
             self.stop()
             e.ignore()
             self.statusBar().showMessage("等待当前操作结束后请再关闭")
+            return
+        self.store_columns()
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("split", self.split.saveState())
+        self.settings.setValue("dark", self.dark)
+        self.settings.sync()
 
     def map(self):
         if not self.url.text():
@@ -512,14 +646,30 @@ class Window(QMainWindow):
         self.load("任务", [x for x in rows if x.get("URL")])
 
     def ai(self):
-        key, ok = QInputDialog.getText(
-            self,
-            "发送到配置的 AI 接口，可能收费",
-            "将发送当前页面正文、映射与评分。输入一次性 Key 确认",
-            QLineEdit.Password,
-        )
-        if ok and key:
-            self.load("AI", (self.url.text(), key, self.data))
+        from advice import endpoint
+
+        try:
+            c = self.data["项目配置"][0]
+            target = endpoint(c)
+        except Exception as exc:
+            return self.failed(str(exc))
+        if (
+            QMessageBox.question(
+                self,
+                "确认分析目标",
+                f"将发送 {self.url.text()} 的正文节选、关键词映射及评分至 {target}，模型 {c['模型']}。可能产生费用。确认继续？",
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        key = ""
+        if c["AI服务"] != "Ollama":
+            key, ok = QInputDialog.getText(
+                self, "本次调用", "输入一次性 API Key，密钥不会保存", QLineEdit.Password
+            )
+            if not ok or not key:
+                return
+        self.load("AI", (self.url.text(), key, self.data, target))
 
     def save(self):
         if not self.data:
