@@ -29,6 +29,11 @@ write(
 - models list 查看状态。models install --model-id multilingual 或 english 会下载、校验并试运行，然后对当前数据目录所有项目生效。models select --model-id custom 可使用自备模型。models disable 停用，保留文件。
 - semantic analyze --url https://example.com/ --keywords "documentation" 仅用已有快照。输出语义分与证据片段，词频单独列出。
 - ai analyze --url https://example.com/ --allow-ai Claude 需要项目配置 AI服务、模型与环境变量 SEO_AI_KEY。每次都要明确授权目标。兼容接口需传完整地址匹配，Ollama 使用固定回环地址且无需密钥。不会将密钥写入项目或 CLI 参数。可能产生费用，仅使用可信服务。
+## 映射与结构
+- candidates list 查看候选词。mapping adopt --row-ids ID 采纳。mapping copy 或 move 使用 --row-ids ID1,ID2 --destination URL。mapping edit --row-ids ID --changes '{"类别":"核心"}'。修改后重新读取 mapping list 中的映射ID。
+- evidence list 查看匹配证据。keywords analyze 中有复核ID的模糊、语义候选可用 reviews decide --row-ids ID --decision 确认 或 拒绝。只支持已保存规划，证据变化后需重新确认。
+- architecture list、linkissues list、topicmap list 查看样本结构。权重按样本内去重的可跟随出链迭代计算，孤页需结合抓取范围核实。switches list 比较同查询、国家和设备下的领先页面。
+- schedule set --frequency weekly --at 09:00 --confirm 设置 Windows 计划。daily 每日，weekly 周一，monthly 每月一日。仅默认数据目录，使用已配置站点，登录状态下按设置时的程序路径和抓取范围运行。深度为 0 时按 2 处理。结果保留在项目和同目录的项目名.scheduled.json 中。schedule list 查看，schedule remove --confirm 删除。移动程序前先删除计划。
 ## 分析和复检
 - crawl page / website --incremental 尝试发送静态 HTTP 验证标头，304 时复用原文，保留本次实际响应状态。--render static 用于明确选择静态抓取。
 - history compare --url URL 默认比较最近两版，--before 1 --after 3 可指定 snapshot ID。原始区域取自快照，当前规则开头的字段采用同一份最新配置与词表重算。
@@ -71,5 +76,11 @@ for k, v in dict(
 ).items():
     write("模板/" + k + ".json", json.dumps(v, ensure_ascii=False, indent=2))
 write("模板/prompt.txt", DEFAULT["提示"])
-if not Path("模板/~$实测报告.xlsx").exists():
-    export("模板/实测报告.xlsx", build(DB("real.db")))
+# Keep the legacy workbook intact if a user has it open.
+import tempfile
+with tempfile.TemporaryDirectory() as folder:
+    sample=DB("real.db")
+    copy=Path(folder)/"sample.db"
+    sample.backup(copy)
+    if not Path("模板/~$综合审计实测.xlsx").exists():
+        export("模板/综合审计实测.xlsx", build(DB(copy),True))

@@ -2,14 +2,9 @@ import json, re
 
 
 def extra(report, valid, terms, rivals):
-    destinations = {}
-    for v, tokens in terms.items():
-        if tokens:
-            destinations.setdefault(tokens.most_common(1)[0][0], []).append(v)
     quality = []
     index = []
     validation = []
-    links = []
     semantic = []
     for u, p in valid.items():
         if u in rivals:
@@ -68,21 +63,6 @@ def extra(report, valid, terms, rivals):
         validation.append(
             dict(URL=u, 类型=p["Schema"], 有JSONLD=bool(schema), 基础问题=issues)
         )
-        existing = {l["目标"] for l in p["链接"]}
-        for kw, n in terms[u].most_common(10):
-            if n < 2:
-                continue
-            for v in destinations.get(kw, []):
-                if v != u and v not in existing and v not in rivals:
-                    links.append(
-                        dict(
-                            URL=u,
-                            目标=v,
-                            候选锚文本=kw,
-                            源页出现=n,
-                            依据="目标页首要高频词",
-                        )
-                    )
     for x in report["关键词分布"]:
         if "语义分" in x or x.get("模式") == "语义":
             semantic.append(x)
@@ -90,6 +70,5 @@ def extra(report, valid, terms, rivals):
         内容质量=quality,
         索引检查=index,
         结构化校验=validation,
-        内链建议=links,
         语义匹配=semantic,
     )

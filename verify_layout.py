@@ -19,4 +19,34 @@ with tempfile.TemporaryDirectory() as d:
     a.processEvents()
     Path("build").mkdir(exist_ok=True)
     assert w.grab().scaledToWidth(1100).save("build/native.png")
+    from graph_view import Graph
+
+    graph = Graph(w, w.data)
+    graph.setAttribute(Qt.WA_DontShowOnScreen, True)
+    graph.show()
+    a.processEvents()
+    assert len(graph.nodes) > 0
+    graph.tabs.setCurrentIndex(1)
+    graph.jump(next(iter(graph.nodes)))
+    assert graph.tabs.currentIndex() == 0
+    assert graph.grab().scaledToWidth(760).save("build/graph.png")
+    graph.close()
+    from test_audits import Audits, a as item, home, b
+    import reports
+
+    fixture = Audits()
+    fixture.setUp()
+    try:
+        fixture.save(home, '<a href="/a">Pumps</a>')
+        fixture.save(item, '<a href="/b">Details</a>')
+        fixture.save(b, "<p>Details</p>")
+        graph = Graph(w, reports.build(fixture.db, True), item)
+        graph.setAttribute(Qt.WA_DontShowOnScreen, True)
+        graph.show()
+        a.processEvents()
+        assert len(graph.scene.items()) == 11
+        assert graph.grab().scaledToWidth(760).save("build/graph-links.png")
+        graph.close()
+    finally:
+        fixture.doCleanups()
     w.close()

@@ -5,6 +5,7 @@ from PySide6.QtGui import *
 from desktop_service import desktop, projects, path, root, DB, export, fmt
 from files import fields
 from dashboard import Overview
+from graph_view import Graph
 from service import execute, Input
 
 
@@ -111,8 +112,23 @@ class Window(QMainWindow):
                 },
             ),
             (
+                "关键词",
+                {
+                    "采纳选中候选词": lambda: self.change_mapping("adopt"),
+                    "复制至网址": lambda: self.change_mapping("copy"),
+                    "移动至网址": lambda: self.change_mapping("move"),
+                    "批量改字段": lambda: self.change_mapping("edit"),
+                    "确认匹配": lambda: self.change_mapping("确认"),
+                    "拒绝匹配": lambda: self.change_mapping("拒绝"),
+                },
+            ),
+            (
                 "操作",
                 {
+                    "定期复检": self.schedule,
+                    "网站结构与主题导航": lambda: Graph(
+                        self, self.data, self.url.text()
+                    ).exec(),
                     "编辑当前数据表": lambda: self.edit(self.nav.currentItem().text()),
                     "选中行转任务": self.tasks,
                     "批量更新任务状态": self.change_tasks,
@@ -407,6 +423,21 @@ class Window(QMainWindow):
             return
         x = self.grid.rows[self.proxy.mapToSource(i).row()]
         self.detail.setPlainText(json.dumps(x, ensure_ascii=False, indent=2))
+        self.detail.setExtraSelections([])
+        if x.get("关键词"):
+            doc = self.detail.document()
+            cursor = QTextCursor(doc)
+            matches = []
+            while len(matches) < 120:
+                cursor = doc.find(x["关键词"], cursor)
+                if cursor.isNull():
+                    break
+                item = QTextEdit.ExtraSelection()
+                item.cursor = cursor
+                item.format.setForeground(QColor("#3e2b07"))
+                item.format.setBackground(QColor("#ffdf87"))
+                matches.append(item)
+            self.detail.setExtraSelections(matches)
         if x.get("URL"):
             self.url.setText(x["URL"])
 
@@ -618,6 +649,90 @@ class Window(QMainWindow):
         self.service_view(
             "history compare", "版本对比", url=rows[0]["URL"], before=a, after=b
         )
+
+    def schedule(self):
+        project = self.project.currentText()
+        previous = execute("schedule list", Input(project=project))
+        if previous.errors:
+            return self.failed(str(previous.errors))
+        site = self.data["项目配置"][0].get("站点", "")
+        info = previous.data[0] if previous.data else {}
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Windows 定期复检")
+        form = QFormLayout(dialog)
+        for k, v in {"项目站点": site or "请先在项目配置填写站点", **info}.items():
+            label = QLabel(str(v))
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            form.addRow(k, label)
+        freq = QComboBox()
+        freq.addItems(["每天", "每周一", "每月 1 日"])
+        freq.setCurrentIndex(1)
+        time = QTimeEdit(QTime(9, 0))
+        time.setDisplayFormat("HH:mm")
+        form.addRow("频率", freq)
+        form.addRow("本地时间", time)
+        form.addRow(QLabel("登录 Windows 后运行增量抓取。关闭应用仍可执行。"))
+        save = QPushButton("替换计划" if info else "创建计划")
+        save.setEnabled(bool(site))
+        save.clicked.connect(dialog.accept)
+        form.addRow(save)
+        if info:
+            remove = QPushButton("删除计划")
+            remove.clicked.connect(lambda: dialog.done(2))
+            form.addRow(remove)
+        result = dialog.exec()
+        if not result:
+            return
+        action = "remove" if result == 2 else "set"
+        q = Input(
+            project=project,
+            frequency=["daily", "weekly", "monthly"][freq.currentIndex()],
+            at=time.time().toString("HH:mm"),
+            confirm=True,
+        )
+        response = execute("schedule " + action, q)
+        if response.errors:
+            return self.failed(str(response.errors))
+        self.log.appendPlainText(str(response.data or "计划已删除"))
+        self.statusBar().showMessage("计划已更新")
+
+    def change_mapping(self, action):
+        selected = self.selected()
+        if not selected:
+            return self.failed("请先选择对应表格中的记录")
+        if action in ("确认", "拒绝"):
+            if not all(x.get("复核ID") for x in selected):
+                return self.failed("请在关键词分布中选择具有复核 ID 的模糊或语义匹配")
+            self.load("review", ([x["复核ID"] for x in selected], action))
+            return
+        expected = "候选关键词" if action == "adopt" else "关键词映射"
+        if self.view_name != expected:
+            return self.failed("请在" + expected + "中选择记录")
+        target = ""
+        changes = {}
+        if action in ("move", "copy"):
+            target, ok = QInputDialog.getText(self, "映射操作", "目标 URL")
+            if not ok:
+                return
+        if action == "edit":
+            k, ok = QInputDialog.getItem(
+                self,
+                "批量修改",
+                "选择字段",
+                "类别 意图 优先级 权重 目标区域 模式 审核 备注 变体".split(),
+                0,
+                False,
+            )
+            if not ok:
+                return
+            value, ok = QInputDialog.getText(
+                self, "批量修改", f"设置 {len(selected)} 条记录的 {k}"
+            )
+            if not ok:
+                return
+            changes[k] = value
+        self.load(action, ([x["映射ID"] for x in selected], target, changes))
 
     def change_tasks(self, verify=False):
         rows = self.selected()

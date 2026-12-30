@@ -7,6 +7,14 @@
 - near_duplicate_pages → near list
 - related_pages → related list
 - list_local_models → models list
+- get_site_architecture → architecture list
+- get_link_issues → linkissues list
+- get_topic_hierarchy → topicmap list
+- get_keyword_candidates → candidates list
+- get_mapping_conflicts → conflicts list
+- get_ranking_switches → switches list
+- get_match_evidence → evidence list
+- get_match_reviews → reviews list
 - semantic_analysis → semantic analyze
 - analyze_content_quality → quality analyze
 - validate_schema → validation list

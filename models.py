@@ -26,6 +26,13 @@ class Input(BaseModel):
     output: str = ""
     file: str = ""
     job_id: str = Field("", pattern="^([a-f0-9]{32})?$")
+    at: str = Field("09:00", pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    frequency: str = Field("weekly", pattern="^(daily|weekly|monthly)$")
+    confirm: bool = False
+    row_ids: list[str] = []
+    decision: str = ""
+    destination: str = ""
+    changes: dict[str, str] = {}
     task_ids: list[str] = []
     task_status: str = ""
     before: int = Field(0, ge=0)

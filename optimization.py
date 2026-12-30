@@ -89,7 +89,7 @@ def change(db, ids, status, report=None):
                 if x["URL"] == u and x["关键词"] == t["关键词"]
             ]
             passed = bool(evidence) and all(
-                x["状态"] in ("精确覆盖", "变体覆盖") for x in evidence
+                x["状态"] in ("精确覆盖", "变体覆盖", "人工确认覆盖") for x in evidence
             )
         else:
             evidence = [x for x in report["审计评分"] if x["URL"] == u]

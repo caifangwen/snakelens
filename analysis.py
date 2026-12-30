@@ -144,24 +144,37 @@ def extract(url, html, c, manual):
         ALT="\n".join(i.get("alt", "") for i in s.select("img")),
         URL=unquote(path),
     )
-    a.update(
-        {
-            k.upper(): v.replace("@@", "\n")
-            for k, v in _extract_content(
-                sel, **{"h" + str(i): "//h" + str(i) for i in range(1, 7)}
-            ).items()
-        }
-    )
+    base = urljoin(url, attr("base[href]", "href") or url)
     links = []
     for t in s.select("a[href]"):
         try:
-            x = clean(urljoin(url, t["href"]))
+            x = clean(urljoin(base, t["href"]))
         except ValueError:
             continue
+        place = "正文"
+        for parent in t.parents:
+            if parent.name in ("nav", "header", "footer", "aside"):
+                place = {
+                    "nav": "导航",
+                    "header": "页头",
+                    "footer": "页脚",
+                    "aside": "侧栏",
+                }[parent.name]
+                break
+            if set(parent.get("class", [])) & {
+                "related",
+                "recommendations",
+                "breadcrumb",
+                "woocommerce-breadcrumb",
+            }:
+                place = "推荐或面包屑"
+                break
+        img = t.find("img", alt=True)
         links.append(
             dict(
                 目标=x,
-                锚文本=txt(t),
+                锚文本=txt(t) or (img.get("alt", "") if img else ""),
+                区域=place,
                 内部=urlsplit(x).hostname == urlsplit(url).hostname,
                 rel=" ".join(t.get("rel", [])),
             )
@@ -194,13 +207,52 @@ def extract(url, html, c, manual):
         if key in seen:
             t.extract()
         seen.add(key)
+    a.update(
+        {
+            k.upper(): v.replace("@@", "\n")
+            for k, v in _extract_content(
+                Selector(text=str(s)),
+                **{
+                    "h" + str(i): "//h" + str(i)
+                    for i in range(1, 7)
+                    if "H" + str(i) not in custom
+                }
+            ).items()
+        }
+    )
     if "卡片" not in custom:
         a["卡片"] = gather(main, AREAS["卡片"])
+    # Keep the original block context for evidence; never sum blocks into body frequency.
+    blocks = []
+    for el in main.select("h1,h2,h3,h4,h5,h6,p,li,td,th,dt,dd,figcaption,summary"):
+        if el.find(
+            [
+                "h1",
+                "h2",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "p",
+                "li",
+                "td",
+                "th",
+                "dt",
+                "dd",
+                "figcaption",
+                "summary",
+            ]
+        ):
+            continue
+        value = txt(el)
+        if value:
+            blocks.append(dict(元素=el.name, 原文=value, 序号=len(blocks) + 1))
     a["正文"] = a.get("正文", txt(main))
     a.setdefault("导言", txt(main.find("p")))
     can = attr("link[rel~=canonical]", "href")
     return dict(
         类型=kind,
+        段落=blocks if "正文" not in custom else [],
         依据=why,
         置信度=confidence,
         意图=manual.get("意图") or intent(kind),
@@ -248,4 +300,3 @@ def pattern(k):
         + r"\s+".join(map(re.escape, k.split()))
         + (r"(?![a-z0-9_])" if re.search("[a-z0-9]$", k) else "")
     )
-

@@ -65,6 +65,15 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                     if k.strip()
                 ],
             )
+        elif op in ("copy", "move", "edit", "adopt", "review"):
+            import mapping
+
+            if op == "review":
+                mapping.review(db, build(db, True), *arg)
+            else:
+                mapping.change(
+                    db, op, *arg, report=build(db, True) if op == "adopt" else None
+                )
         elif op == "任务":
             optimization.add(db, arg)
         elif op == "状态":

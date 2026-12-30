@@ -1,5 +1,5 @@
 from analysis import norm, pattern, fuzz, re
-import regex
+import regex, hashlib, json
 
 WEIGHTS = {
     "产品": [20, 20, 15, 20, 5, 10, 5, 5],
@@ -71,7 +71,7 @@ def match(row, p, c):
     if row.get("模式") == "词形" and re.fullmatch("[a-zA-Z ]+", k):
         variants.append(pattern(k.rstrip("s") if k.endswith("s") else k + "s"))
     if row.get("模式") == "短语":
-        variants.append(r"[\s\-_/]+".join(re.escape(t) for t in norm(k).split()))
+        variants.append(pattern(k).replace(r"\s+", r"[\s\-_/]+"))
     if row.get("模式") == "单位":
         # Only convert a quantity following an explicit attribute.
         unit = re.fullmatch(r"(.+?)\s+(\d+(?:\.\d+)?)\s*(mm|cm|m|kg|g|kw|w)", norm(k))
@@ -132,6 +132,74 @@ def match(row, p, c):
                 return dict(r, 原因=r.get("原因", "未加载语义模型"))
             if r["语义分"] >= c.get("语义阈值", 0.72):
                 status = "待人工确认"
+    anchored = []
+    warnings = []
+
+    def issue(name, region, text, risk):
+        warnings.append(dict(问题=name, 区域=region, 原文=text[:450], 风险=risk))
+
+    for field in ("Title", "H1", "隐藏", "ALT", "锚文本", "卡片", "导航", "页脚"):
+        value = a.get(field, "")
+        amount = counts.get(field, 0)
+        if field in ("Title", "H1") and amount >= 2:
+            issue("标题重复", field, value, "中")
+        if field == "隐藏" and amount >= 3:
+            issue("隐藏区域多次出现，核实可见性", field, value, "高")
+        if field in ("ALT", "锚文本") and amount >= 4:
+            repeated = [s for s in value.splitlines() if s and hits(s)]
+            if repeated and len(set(map(norm, repeated))) <= len(repeated) / 2:
+                issue("相同描述反复使用", field, " | ".join(repeated[:5]), "中")
+        if field in ("卡片", "导航", "页脚") and amount >= 4:
+            issue("模板或列表结构重复，需区分自然重复", field, value, "提示")
+    for block in p.get("段落", []):
+        text = block["原文"]
+        found_here = hits(text)
+        if not found_here:
+            continue
+        if len(found_here) >= 3 and len(norm(text)) < max(180, 20 * len(k)):
+            issue("短段落内重复出现", "段落 " + str(block["序号"]), text, "中")
+        if len(anchored) < 20:
+            anchored.append(
+                dict(
+                    区域="正文",
+                    **block,
+                    命中=[m.group() for m in found_here[:12]],
+                    次数=len(found_here)
+                )
+            )
+    for region in dict.fromkeys(
+        [*targets, "Title", "Meta", "ALT", "FAQ", "规格", "正文"]
+    ):
+        if not counts.get(region) or (region == "正文" and anchored):
+            continue
+        value = a[region]
+        first = hits(value)[0]
+        anchored.append(
+            dict(
+                区域=region,
+                原文=value[max(0, first.start() - 120) : first.end() + 140],
+                命中=[first.group()],
+                次数=counts[region],
+            )
+        )
+    if status == "待人工确认":
+        if "匹配片段" not in r:
+            segment = fuzz.partial_ratio_alignment(norm(k), body)
+            if segment:
+                r["匹配片段"] = body[
+                    max(0, segment.dest_start - 60) : segment.dest_end + 60
+                ]
+        if r.get("匹配片段"):
+            anchored.append(
+                dict(区域="候选片段", 原文=r["匹配片段"], 命中=[], 次数=None)
+            )
+        r["复核ID"] = hashlib.sha256(
+            json.dumps(
+                [row, p.get("哈希"), body, r.get("匹配片段"), r.get("来源模型")],
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()[:24]
     den = round(100 * len(h) / p["词数"], 3) if p["词数"] else None
     evidence = [body[max(0, m.start() - 40) : m.end() + 40] for m in h[:5]]
     return dict(
@@ -143,7 +211,10 @@ def match(row, p, c):
         精确=n,
         变体次数=len(h) - n,
         密度百分比=den,
-        堆砌线索=len(h) >= 5 and (den or 0) > 3,
+        密度口径="正文非重叠命中次数 / 主体分词总数 × 100",
+        堆砌线索=bool(warnings) or len(h) >= 5 and (den or 0) > 3,
+        重复证据=warnings,
+        证据位置=anchored,
         证据=evidence or [a[x][:240] for x in found],
         建议="" if found else "核查意图及 " + ",".join(targets),
         **{x + "次数": v for x, v in counts.items()}
@@ -154,9 +225,18 @@ def coverage(rows):
     valid = [x for x in rows if x["状态"] not in ("未执行检测", "不适用")]
     weight = lambda x: float(x["权重"]) if x.get("权重") not in ("", None) else 1.0
     total = sum(map(weight, valid))
-    good = [x for x in valid if x["状态"] in ["精确覆盖", "变体覆盖"]]
+    good = [x for x in valid if x["状态"] in ["精确覆盖", "变体覆盖", "人工确认覆盖"]]
+
+    def rate(n):
+        return round(n * 100 / len(valid), 2) if valid else None
+
     return dict(
         检测=len(valid),
+        整体覆盖率=rate(len(good)),
+        精确覆盖率=rate(sum(x["状态"] == "精确覆盖" for x in valid)),
+        变体覆盖率=rate(sum(x["状态"] == "变体覆盖" for x in valid)),
+        待确认=sum(x["状态"] == "待人工确认" for x in valid),
+        不适用=sum(x["状态"] == "不适用" for x in rows),
         覆盖=len(good),
         未覆盖=sum(x["状态"] == "未覆盖" for x in valid),
         未执行=sum(x["状态"] == "未执行检测" for x in rows),

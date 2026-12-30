@@ -132,6 +132,7 @@ def parse(rows, kind):
         else:
             x["URL"] = ""
         if kind == "关键词映射":
+            x.pop("映射ID", None)
             if "关键词" in x and not x["关键词"].strip():
                 raise ValueError("单行映射缺少关键词")
             if not x.get("关键词"):
@@ -147,7 +148,19 @@ def parse(rows, kind):
                                     )
                                 )
                 continue
-            if float(x.get("权重") or 1) < 0:
+            import math
+
+            if x.get("模式") == "正则":
+                import regex
+
+                try:
+                    regex.compile("(?:" + x["关键词"] + ")")
+                except regex.error:
+                    raise ValueError("关键词正则表达式无效") from None
+            if (
+                not math.isfinite(float(x.get("权重") or 1))
+                or float(x.get("权重") or 1) < 0
+            ):
                 raise ValueError("权重不能为负")
         elif kind == "GSC":
             import math

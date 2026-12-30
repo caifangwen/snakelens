@@ -26,6 +26,14 @@ VIEWS = dict(
     extract="内容区域",
     keywords="关键词分布",
     mapping="关键词映射",
+    architecture="网站架构",
+    linkissues="内链问题",
+    topicmap="主题架构",
+    candidates="候选关键词",
+    conflicts="映射检查",
+    switches="排名切换",
+    evidence="匹配证据",
+    reviews="匹配复核记录",
     coverage="覆盖率",
     audit="审计评分",
     content="审计评分",
@@ -134,6 +142,11 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 if q.url and not c["站点"]:
                     db.put("配置", dict(c, 站点=clean(q.url)))
                 r.data = [dict(project_id=q.project)]
+                return r
+            if cmd.startswith("schedule "):
+                from scheduler import manage
+
+                r.data = manage(cmd.split()[1], db, q, c)
                 return r
             if cmd == "config show":
                 r.data = [
@@ -288,6 +301,17 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 key = os.getenv("SEO_AI_KEY", "") if provider != "Ollama" else ""
                 r.data = [advice.suggest(db, c, q.url, key, data)]
                 return r
+            import mapping
+
+            if cmd == "reviews decide":
+                r.data = mapping.review(db, data, q.row_ids, q.decision)
+                return r
+            if base == "mapping" and action in ("copy", "move", "adopt", "edit"):
+                updated = mapping.change(
+                    db, action, q.row_ids, q.destination, q.changes, data
+                )
+                r.summary = {"updated": len(set(q.row_ids)), "total": len(updated)}
+                return r
             if gui:
                 return data
             if cmd == "tasks update":
@@ -317,7 +341,12 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             def keep(x):
                 u = x.get("URL", "")
                 return (
-                    (not target or u == target)
+                    (
+                        not target
+                        or u == target
+                        or base in ("cannibalization", "conflicts")
+                        and target in x.get("页面", x.get("涉及页面", []))
+                    )
                     and (
                         base != "crawl"
                         or action != "page"

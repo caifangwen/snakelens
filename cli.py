@@ -12,6 +12,7 @@ app = typer.Typer(
     help="Website SEO Auditor · 本地审计。示例 seo audit page --url https://example.com --format json",
 )
 GROUPS = dict(
+    schedule="list set remove",
     serpstats="list",
     languages="list",
     quality="analyze",
@@ -27,7 +28,15 @@ GROUPS = dict(
     classify="list",
     extract="list",
     keywords="import analyze",
-    mapping="list add",
+    mapping="list add copy move edit adopt",
+    architecture="list",
+    linkissues="list",
+    topicmap="list",
+    candidates="list",
+    conflicts="list",
+    switches="list",
+    evidence="list",
+    reviews="list decide",
     coverage="show",
     audit="page website",
     content="audit",
@@ -134,6 +143,13 @@ def factory(cmd):
         country: str = "",
         device: str = "",
         resume: bool = False,
+        at: str = "09:00",
+        frequency: str = "weekly",
+        confirm: bool = False,
+        row_ids: str = "",
+        decision: str = "",
+        destination: str = "",
+        changes: str = "",
         task_ids: str = "",
         task_status: str = "",
         job_id: str = "",
@@ -169,6 +185,8 @@ def factory(cmd):
                 file=file or keywords_file,
                 keywords=[x.strip() for x in keywords.split(",") if x.strip()],
                 fields=fields.split(",") if fields else [],
+                row_ids=[x.strip() for x in row_ids.split(",") if x.strip()],
+                changes=json.loads(changes) if changes else {},
                 task_ids=[v.strip() for v in task_ids.split(",") if v.strip()],
                 output=output_path,
             )
@@ -246,6 +264,18 @@ def factory(cmd):
         }
     if cmd == "gsc inspect":
         enabled = {"project", "site", "url", "allow_google", "dry_run"}
+    if cmd in ("mapping copy", "mapping move", "mapping adopt"):
+        enabled = {"project", "row_ids", "destination", "dry_run"}
+    if base == "schedule":
+        enabled = {"project", "format", "dry_run"}
+        if verb != "list":
+            enabled.add("confirm")
+        if verb == "set":
+            enabled.update(["frequency", "at"])
+    if cmd == "mapping edit":
+        enabled = {"project", "row_ids", "changes", "dry_run"}
+    if cmd == "reviews decide":
+        enabled = {"project", "row_ids", "decision", "dry_run"}
     if cmd == "tasks update":
         enabled = {"project", "task_ids", "task_status", "dry_run"}
     if cmd == "tasks verify":

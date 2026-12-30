@@ -49,6 +49,13 @@ async def test():
         )["errors"]
         assert call("gsc", "compare", "--split-date", "2026-01-01")["data"] == []
         assert call("tasks", "create", "--url", u)["status"] == "completed"
+        assert call("schedule", "list")["data"] == []
+        assert call("schedule", "set", code=2)["errors"]
+        assert call(
+            "schedule", "set", "--frequency", "monthly", "--at", "09:00", "--dry-run"
+        )["data"]
+        architecture = call("architecture", "list")["data"]
+        assert architecture and all("最短深度" in x for x in architecture)
         j = call("audit", "website", "--async")["job_id"]
         params = StdioServerParameters(
             command=exe[0],
@@ -60,6 +67,21 @@ async def test():
                 await s.initialize()
                 tools = (await s.list_tools()).tools
                 assert all(x.inputSchema and x.outputSchema for x in tools)
+                graph = await s.call_tool("get_site_architecture", {})
+                assert graph.structuredContent["data"] == architecture, graph.content
+                for tool in (
+                    "get_link_issues",
+                    "get_topic_hierarchy",
+                    "get_keyword_candidates",
+                    "get_mapping_conflicts",
+                    "get_ranking_switches",
+                    "get_match_evidence",
+                    "get_match_reviews",
+                ):
+                    value = await s.call_tool(tool, {})
+                    assert (
+                        not value.isError and not value.structuredContent["errors"]
+                    ), value.content
                 result = await s.call_tool("audit_page", {"url": u})
                 assert result.structuredContent["data"] == cli["data"], result.content
                 assert (await s.call_tool("list_urls", {"project": "../bad"})).isError
@@ -92,7 +114,23 @@ async def test():
             time.sleep(0.5)
         else:
             raise AssertionError("job not finished")
-        print("SDK CLI JSON JOB YAML OK")
+        rows = call("mapping", "list")["data"]
+        first = rows[0]
+        call(
+            "mapping", "copy", "--row-ids", first["映射ID"], "--destination", u + "copy"
+        )
+        copied = call("mapping", "list", "--url", u + "copy")["data"][0]
+        assert copied["关键词"] == first["关键词"]
+        call(
+            "mapping",
+            "edit",
+            "--row-ids",
+            copied["映射ID"],
+            "--changes",
+            json.dumps({"类别": "辅助"}),
+        )
+        assert call("mapping", "list", "--url", u + "copy")["data"][0]["类别"] == "辅助"
+        print("SDK CLI JSON JOB YAML MAPPING OK")
 
 
 if __name__ == "__main__":

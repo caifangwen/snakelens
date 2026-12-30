@@ -21,7 +21,10 @@ class DB:
     def __init__(self, path):
         self.path = path
         with closing(sqlite3.connect(path, timeout=30)) as c:
-            if c.execute("pragma user_version").fetchone()[0] > 2:
+            version = c.execute("pragma user_version").fetchone()[0]
+            if version == 2:
+                return
+            if version > 2:
                 raise ValueError("需要新版程序")
             c.execute("pragma journal_mode=WAL")
             c.executescript(Path(__file__).with_name("schema.sql").read_text("utf8"))

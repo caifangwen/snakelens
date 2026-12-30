@@ -125,6 +125,49 @@
         "title": "Job Id",
         "type": "string"
       },
+      "at": {
+        "default": "09:00",
+        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+        "title": "At",
+        "type": "string"
+      },
+      "frequency": {
+        "default": "weekly",
+        "pattern": "^(daily|weekly|monthly)$",
+        "title": "Frequency",
+        "type": "string"
+      },
+      "confirm": {
+        "default": false,
+        "title": "Confirm",
+        "type": "boolean"
+      },
+      "row_ids": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Row Ids",
+        "type": "array"
+      },
+      "decision": {
+        "default": "",
+        "title": "Decision",
+        "type": "string"
+      },
+      "destination": {
+        "default": "",
+        "title": "Destination",
+        "type": "string"
+      },
+      "changes": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "title": "Changes",
+        "type": "object"
+      },
       "task_ids": {
         "default": [],
         "items": {

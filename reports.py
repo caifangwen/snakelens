@@ -91,7 +91,7 @@ def build(db, reparse=False, progress=lambda value: None):
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-2",
+                            "extract-4",
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,
@@ -157,7 +157,11 @@ def build(db, reparse=False, progress=lambda value: None):
             dict(
                 URL=u,
                 Title=p.get("区域", {}).get("Title"),
-                **{k: v for k, v in p.items() if k not in ("区域", "链接", "URL")},
+                **{
+                    k: v
+                    for k, v in p.items()
+                    if k not in ("区域", "链接", "段落", "URL")
+                },
             )
         )
     db.cache_write(writes)
@@ -168,11 +172,37 @@ def build(db, reparse=False, progress=lambda value: None):
             precomputed.get(id(row)) or match(row, valid.get(row["URL"]), c)
         )
     progress(dict(stage="跨页分析", keywords=len(rows), pages=len(pages)))
+    r["匹配复核记录"] = db.get("匹配复核记录")
+    decisions = {x["复核ID"]: x for x in r["匹配复核记录"]}
     for x in r["关键词分布"]:
+        decision = decisions.get(x.get("复核ID"))
+        if decision and x["状态"] == "待人工确认":
+            x["状态"] = "人工确认覆盖" if decision["结论"] == "确认" else "未覆盖"
+            x["建议"] = (
+                "" if x["状态"] == "人工确认覆盖" else "人工拒绝候选，复核内容缺口"
+            )
         if x["状态"] in ["未覆盖", "位置不合理"]:
             r["缺失词"].append(x)
         if x.get("堆砌线索"):
-            r["堆砌线索"].append(x)
+            details = x.get("重复证据") or [
+                dict(
+                    区域="正文",
+                    问题="全篇命中较多，请结合上下文判断",
+                    风险="提示",
+                    原文=x["证据"],
+                )
+            ]
+            for detail in details:
+                r["堆砌线索"].append(
+                    dict(
+                        URL=x["URL"],
+                        关键词=x["关键词"],
+                        密度百分比=x["密度百分比"],
+                        口径=x["密度口径"],
+                        建议="检查原文是否自然，避免机械替换列表及模板文本",
+                        **detail,
+                    )
+                )
         if x.get("意图") and x["URL"] in valid:
             actual = valid[x["URL"]]["意图"]
             r["搜索意图"].append(
@@ -187,22 +217,6 @@ def build(db, reparse=False, progress=lambda value: None):
     for key in ["URL", "类别", "类型"]:
         for v, g in group(r["关键词分布"], key).items():
             r["覆盖率"].append(dict(维度=key, 分组=v, **coverage(g)))
-    for k, g in group(r["关键词分布"], "关键词").items():
-        hits = {
-            x["URL"]: x["正文次数"]
-            for x in g
-            if x.get("正文次数") and x["URL"] not in rivals
-        }
-        if len(hits) > 1:
-            r["蚕食线索"].append(
-                dict(关键词=k, 页面及正文次数=hits, 来源="多页目标重叠，需核对排名")
-            )
-    for q, g in group(gsc, "关键词").items():
-        urls = set(x["URL"] for x in g)
-        if q and len(urls) > 1:
-            r["蚕食线索"].append(
-                dict(关键词=q, 页面=list(urls), 来源="GSC 多页查询，需核对日期及意图")
-            )
     for u, g in queries.items():
         r["搜索表现"].append(dict(URL=u, **metrics(g)))
         for q in g:
@@ -238,6 +252,10 @@ def build(db, reparse=False, progress=lambda value: None):
     r["主题集群"], r["近似正文"], r["主题关系"] = analyze(
         valid, terms, rivals, manual, c["主题阈值"]
     )
+    from keyword_audit import conflicts, supplemental
+
+    conflicts(r, valid, rivals, metrics)
+    supplemental(r)
     for rival in competitors:
         u = rival.get("本站")
         v = rival["URL"]
@@ -285,6 +303,14 @@ def build(db, reparse=False, progress=lambda value: None):
     from diagnostics import extra
 
     extra(r, valid, terms, rivals)
+    import site_graph
+
+    site_graph.analyze(r, valid, rivals, c["站点"])
+    overview.update(
+        内链问题=len(r["内链问题"]),
+        样本孤页=sum(x["样本孤页"] for x in r["网站架构"]),
+        待复核关键词=sum(x["状态"] == "待人工确认" for x in r["关键词分布"]),
+    )
     r["SERP分布"] = []
     for keyword, results in group(r["SERP"], "关键词").items():
         observed = Counter(
@@ -335,6 +361,11 @@ def build(db, reparse=False, progress=lambda value: None):
                     锚文本=x["锚文本"],
                 )
             )
+    from mapping import candidates, row_id
+
+    candidates(r)
+    for name in ("关键词映射", "候选关键词"):
+        r[name] = [dict(x, 映射ID=row_id(x)) for x in r[name]]
     overview["技术问题"] = len(r["技术问题"])
     for k, g in group(r["GSC"], "URL").items():
         if k not in valid:
