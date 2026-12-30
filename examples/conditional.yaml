@@ -1,0 +1,19 @@
+project: default
+parallelism: 2
+steps:
+  - id: technical
+    action: technical_audit
+  - id: priority
+    action: opportunities
+    depends_on: [technical]
+    when: issues
+  - id: coverage
+    action: keyword_coverage
+    depends_on: [technical]
+    when: success
+  - id: workbook
+    action: export_report
+    depends_on: [technical, coverage]
+    when: success
+    format: xlsx
+    output: checked.xlsx

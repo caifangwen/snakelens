@@ -33,12 +33,16 @@ for item in meta.distributions():
             target = licenses / name
             target.mkdir(exist_ok=True)
             shutil.copy2(f.locate(), target / f.name)
+archive=Path("WebsiteSEOAuditor_Windows_x64.zip")
+pending=Path("build")/archive.name
 with zipfile.ZipFile(
-    "WebsiteSEOAuditor_Windows_x64.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=4
+    pending, "w", zipfile.ZIP_DEFLATED, compresslevel=4
 ) as z:
     for f in dest.rglob("*"):
         if f.is_file():
             z.write(f, f.relative_to(dest.parent))
-with zipfile.ZipFile("WebsiteSEOAuditor_Windows_x64.zip") as z:
+with zipfile.ZipFile(pending) as z:
     assert z.testzip() is None
     print("ZIP CRC OK", len(z.namelist()))
+
+os.replace(pending,archive)

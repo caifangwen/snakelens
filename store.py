@@ -20,8 +20,8 @@ def dump(x):
 class DB:
     def __init__(self, path):
         self.path = path
-        with closing(sqlite3.connect(path)) as c:
-            if c.execute("pragma user_version").fetchone()[0] > 1:
+        with closing(sqlite3.connect(path, timeout=30)) as c:
+            if c.execute("pragma user_version").fetchone()[0] > 2:
                 raise ValueError("需要新版程序")
             c.execute("pragma journal_mode=WAL")
             c.executescript(Path(__file__).with_name("schema.sql").read_text("utf8"))
@@ -46,6 +46,30 @@ class DB:
             dom,
             dump(data),
         )
+
+    def reset_queue(self, seeds):
+        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+            c.execute("delete from queue")
+            c.executemany(
+                "insert into queue values(?,0,'等待','')", ((x,) for x in seeds)
+            )
+
+    def commit_page(self, url, raw, dom, data, children):
+        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+            c.execute(
+                "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
+                (url, now(), raw, dom, dump(data)),
+            )
+            c.executemany("insert or ignore into queue values(?,?,'等待','')", children)
+            c.execute(
+                "update queue set state=?,error=? where url=?",
+                ("失败" if "错误" in data else "完成", data.get("错误", ""), url),
+            )
+
+    def cache_write(self, items):
+        if items:
+            with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+                c.executemany("replace into analysis_cache values(?,?,?)", items)
 
     def latest(self):
         return {

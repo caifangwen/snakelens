@@ -15,6 +15,9 @@ GROUPS = dict(
     serpstats="list",
     languages="list",
     quality="analyze",
+    breakdown="list",
+    near="list",
+    related="list",
     validation="list",
     recommend="list",
     indexability="list",
@@ -37,14 +40,16 @@ GROUPS = dict(
     links="list",
     technical="audit",
     schema="list",
-    gsc="import performance",
+    gsc="import performance compare sync inspect",
+    inspections="list",
+    searchdata="list",
     queries="list",
     opportunities="list",
     ai="list",
-    tasks="list",
+    tasks="list create update verify",
     history="list compare",
     report="export",
-    jobs="list status result cancel pause resume",
+    jobs="list status result cancel pause resume retry",
     config="show",
     workflow="run",
     duplicates="list",
@@ -114,7 +119,21 @@ def factory(cmd):
         limit: int = 100,
         offset: int = 0,
         fields: str = "",
+        before: int = 0,
+        after: int = 0,
+        site: str = "",
+        start_date: str = "",
+        end_date: str = "",
+        allow_google: bool = False,
+        split_date: str = "",
+        days: int = 28,
+        country: str = "",
+        device: str = "",
+        resume: bool = False,
+        task_ids: str = "",
+        task_status: str = "",
         job_id: str = "",
+        incremental: bool = False,
         cache_only: bool = False,
         force_refresh: bool = False,
         dry_run: bool = False,
@@ -146,6 +165,7 @@ def factory(cmd):
                 file=file or keywords_file,
                 keywords=[x.strip() for x in keywords.split(",") if x.strip()],
                 fields=fields.split(",") if fields else [],
+                task_ids=[v.strip() for v in task_ids.split(",") if v.strip()],
                 output=output_path,
             )
             if keywords_file and cmd != "keywords import":
@@ -187,7 +207,7 @@ def factory(cmd):
     if base == "crawl" or cmd == "audit page":
         enabled |= {"render", "timeout", "verbose", "max_pages"}
         if base == "crawl":
-            enabled |= {"urls_file", "depth"}
+            enabled |= {"urls_file", "depth", "incremental"}
         if verb == "page":
             enabled |= {"cache_only", "force_refresh"}
     if base in ("audit", "technical", "keywords", "opportunities", "coverage"):
@@ -203,12 +223,33 @@ def factory(cmd):
     if base not in ("jobs", "project", "config"):
         enabled.add("background")
 
+    if cmd == "gsc sync":
+        enabled = {
+            "project",
+            "site",
+            "start_date",
+            "end_date",
+            "allow_google",
+            "dry_run",
+        }
+    if cmd == "gsc inspect":
+        enabled = {"project", "site", "url", "allow_google", "dry_run"}
+    if cmd == "tasks update":
+        enabled = {"project", "task_ids", "task_status", "dry_run"}
+    if cmd == "tasks verify":
+        enabled = {"project", "task_ids", "dry_run"}
+    if cmd == "tasks create":
+        enabled = {"project", "url", "dry_run"}
+    if cmd == "history compare":
+        enabled |= {"before", "after"}
+    if cmd == "gsc compare":
+        enabled |= {"split_date", "days", "country", "device"}
     if base == "report":
         enabled = {"project", "output_path", "dry_run", "background"}
     if base == "jobs" and verb != "list":
         enabled = {"project", "job_id", "dry_run"}
     if base == "workflow":
-        enabled = {"file", "background", "dry_run"}
+        enabled = {"file", "background", "dry_run", "resume"}
     if base == "project" and verb == "create":
         enabled = {"project", "url", "dry_run"}
     if verb == "import":

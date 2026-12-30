@@ -1,3 +1,17 @@
-# 自动化
-在可写目录执行 seo workflow run --file examples/workflow.yaml。默认使用 default，可在 YAML 中设置 project。示例会请求 example.com 并写出 audit.xlsx，再次运行前请换文件名。可用 --async。
-仅支持示例中的 action 名称，按数组顺序执行。抓取步骤接受 url、render、max_pages、depth、timeout、cache_only、force_refresh。每步支持 retries（最多三次重试）、continue_on_error（默认 false）。导出限制为当前目录新文件。使用 safe_load，不解释任何 Shell 或 Python。请只使用信任的本地文件。无依赖图、条件表达式或并行调度。
+# YAML 工作流
+在可写工作目录运行。运行包的 examples/workflow.yaml 访问 example.com 并在当前目录导出 audit.xlsx。examples/conditional.yaml 只读取本地项目并按条件分析，默认生成 checked.xlsx。
+
+```powershell
+.\seo.exe workflow run --file examples/conditional.yaml --dry-run
+.\seo.exe workflow run --file examples/conditional.yaml --async
+.\seo.exe jobs list --project default
+.\seo.exe workflow run --file examples/conditional.yaml --resume
+```
+
+## 执行约定
+- project 为默认项目，步骤可单独选择已有项目。parallelism 默认 1，最大 4。只有不同项目的无依赖冲突步骤可并行。主项目持有任务记录。
+- 每步可用字符串 id，省略时按顺序编号。depends_on 为已定义的步骤 ID 列表，不写则等待上一项完成，空列表表示独立。只能引用前序步骤。条件 when 可选 always、success（全部成功）、failure（有失败）、issues（有结构化问题）或 empty（所有前置步骤 summary.total 都为零）。被跳过的步骤不算成功。要让失败后的分支有机会运行，在失败步骤上设置 continue_on_error 为 true。
+- retries 为 0 至 3。默认失败停止，已启动的同批任务会执行结束。暂停和取消在抓取页、分析分批和步骤边界生效。
+- 可用 action 包括 crawl、classify_pages、keyword_coverage、technical_audit、cannibalization、content_gap、internal_links、audit、keywords、clusters、opportunities、gsc、export_report。抓取可设 url、render、depth、timeout、max_pages、incremental。gsc 只读已有数据。报告 output 仅能使用当前目录新文件名，格式 xlsx、json 或 html。
+- --dry-run 校验计划并显示步骤和依赖。--resume 复用相同 YAML 内容、项目和工作目录下的成功步骤，不会自动判断项目数据是否变化。缺少检查点时请先正常执行。要重新分析新数据，省略 --resume 并更换输出文件名。jobs retry 可为失败或取消任务创建新任务，工作流有检查点时会复用。后台任务日志保留最近 30 条。程序不会自动重启异常退出的抓取，创建满一分钟后查询任务状态可识别失去工作进程锁的任务。
+- 文件最多 256 KB，100 步。安全加载 YAML 并检查动作白名单与参数，禁止脚本、Shell、任意 Python 与未注册的动作。只运行信任的本地计划。

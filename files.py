@@ -104,6 +104,11 @@ def read(path):
             "Keyword": "关键词",
             "Page": "URL",
             "Query": "关键词",
+            "Date": "日期",
+            "Country": "国家",
+            "Device": "设备",
+            "Page URL": "URL",
+            "Average Position": "排名",
             "Clicks": "点击",
             "Position": "排名",
             "Impressions": "曝光",
@@ -127,6 +132,8 @@ def parse(rows, kind):
         else:
             x["URL"] = ""
         if kind == "关键词映射":
+            if "关键词" in x and not x["关键词"].strip():
+                raise ValueError("单行映射缺少关键词")
             if not x.get("关键词"):
                 for cat, t in x.items():
                     if cat != "URL":
@@ -142,6 +149,16 @@ def parse(rows, kind):
                 continue
             if float(x.get("权重") or 1) < 0:
                 raise ValueError("权重不能为负")
+        elif kind == "GSC":
+            import math
+
+            if not x["URL"]:
+                raise ValueError("GSC 缺少页面 URL，请使用 URL 级明细表")
+            for field in ("曝光", "点击", "排名"):
+                if x.get(field) not in (None, ""):
+                    value = float(x[field])
+                    if not math.isfinite(value) or value < 0:
+                        raise ValueError("GSC 数值无效 " + field)
         elif kind == "竞品":
             x["本站"] = clean(x["本站"])
         out.append(x)

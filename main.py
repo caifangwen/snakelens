@@ -4,6 +4,7 @@ from PySide6.QtCore import *
 from PySide6.QtGui import *
 from desktop_service import desktop, projects, path, root, DB, export, fmt
 from files import fields
+from service import execute, Input
 
 
 class Work(QThread):
@@ -113,6 +114,34 @@ class Window(QMainWindow):
                 {
                     "编辑当前数据表": lambda: self.edit(self.nav.currentItem().text()),
                     "选中行转任务": self.tasks,
+                    "批量更新任务状态": self.change_tasks,
+                    "按新快照复检所选任务": lambda: self.change_tasks(True),
+                    "比较两次历史记录": self.history,
+                    "比较 GSC 时段": self.periods,
+                },
+            ),
+            (
+                "Search Console",
+                {
+                    "授权只读访问": self.google_auth,
+                    "同步搜索明细": lambda: self.google("sync"),
+                    "查询当前网址索引": lambda: self.google("inspect"),
+                },
+            ),
+            (
+                "后台任务",
+                {
+                    "查询最新状态": lambda: self.job("list"),
+                    "暂停所选任务": lambda: self.job("pause"),
+                    "恢复所选任务": lambda: self.job("resume"),
+                    "取消所选任务": lambda: self.job("cancel"),
+                    "重试失败任务": lambda: self.job("retry"),
+                    "查看所选结果": lambda: self.job("result"),
+                },
+            ),
+            (
+                "工具",
+                {
                     "AI 分析当前网址": self.ai,
                     "复制单元格": self.copy,
                     "切换深色": self.theme,
@@ -216,6 +245,17 @@ class Window(QMainWindow):
         self.statusBar().showMessage("已完成  ·  " + str(root))
         if data is None:
             return
+        if isinstance(data, tuple):
+            name, rows = data
+            self.data[name] = rows
+            if not self.nav.findItems(name, Qt.MatchExactly):
+                self.nav.addItem(name)
+            self.nav.setCurrentItem(self.nav.findItems(name, Qt.MatchExactly)[0])
+            self.display(name)
+            return
+        for i in reversed(range(self.nav.count())):
+            if self.nav.item(i).text() not in data:
+                self.nav.takeItem(i)
         self.data = data
         if not self.nav.count():
             self.nav.addItems(list(data))
@@ -324,6 +364,10 @@ class Window(QMainWindow):
             "项目配置",
         ]:
             return self.failed("请选择映射、竞品、GSC、SERP 或优化任务")
+        if k == "GSC" and self.data["项目配置"][0].get("GSC资源"):
+            return self.failed(
+                "正在查看只读接口数据。请在配置中清空 GSC资源 后编辑导入表。"
+            )
         obj = self.data[k][0] if k in ("人工规则", "项目配置") else self.data[k]
         d = QInputDialog(self)
         d.setOption(QInputDialog.UsePlainTextEditForTextInput)
@@ -339,6 +383,126 @@ class Window(QMainWindow):
                     self.load("编辑", (k, v))
             except Exception as e:
                 self.failed(str(e))
+
+    def selected(self):
+        return [
+            self.grid.rows[self.proxy.mapToSource(i).row()]
+            for i in self.table.selectionModel().selectedRows()
+        ]
+
+    def google_auth(self):
+        from google_search import authorize
+
+        client = QFileDialog.getOpenFileName(
+            self,
+            "选择 Google 桌面应用 OAuth JSON，授权后保存至 Windows 凭据管理器",
+            "",
+            "JSON (*.json)",
+        )[0]
+        if not client:
+            return
+        project = self.project.currentText()
+
+        def launch(log, control):
+            authorize(project, client)
+            log("已保存 Search Console 只读授权")
+
+        self.start(launch)
+
+    def google(self, action):
+        site, ok = QInputDialog.getText(
+            self,
+            "Google Search Console",
+            "资源名称，如 sc-domain:example.com 或完整网址前缀",
+            text=self.data["项目配置"][0].get("GSC资源", ""),
+        )
+        if not ok or not site:
+            return
+        args = dict(site=site, allow_google=True)
+        if action == "sync":
+            dates, ok = QInputDialog.getText(
+                self, "同步搜索明细", "开始和结束日期，以空格分隔，格式 YYYY-MM-DD"
+            )
+            if not ok:
+                return
+            if len(dates.split()) != 2:
+                return self.failed("请输入两个日期")
+            args["start_date"], args["end_date"] = dates.split()
+        else:
+            args["url"] = self.url.text()
+        if (
+            QMessageBox.question(
+                self,
+                "确认使用 Google API",
+                f"将向 Google 发送 {site} 的请求，消耗接口配额。{args.get('url','')}",
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        self.service_view("gsc " + action, "Google 请求结果", **args)
+
+    def service_view(self, cmd, name, **options):
+        q = Input(project=self.project.currentText(), limit=10000, **options)
+
+        def fetch(log, control):
+            result = execute(cmd, q, log, control)
+            if result.errors:
+                raise ValueError(result.errors[0]["message"])
+            for warning in result.warnings:
+                log(warning)
+            return (name, result.data)
+
+        self.start(fetch)
+
+    def job(self, action):
+        if action == "list":
+            return self.service_view("jobs list", "后台任务")
+        selected = self.selected()
+        if len(selected) != 1 or not selected[0].get("job_id"):
+            return self.failed("请在后台任务中选中一行")
+        self.service_view("jobs " + action, "任务结果", job_id=selected[0]["job_id"])
+
+    def periods(self):
+        pivot, ok = QInputDialog.getText(
+            self, "GSC 时段对比", "后一期开始日期 YYYY-MM-DD"
+        )
+        if not ok:
+            return
+        n, ok = QInputDialog.getInt(self, "比较区间", "前后各多少天", 28, 1, 3660)
+        if ok:
+            self.service_view("gsc compare", "GSC 时段对比", split_date=pivot, days=n)
+
+    def history(self):
+        rows = self.selected()
+        if (
+            self.nav.currentItem().text() != "历史记录"
+            or len(rows) != 2
+            or rows[0]["URL"] != rows[1]["URL"]
+        ):
+            return self.failed("请在历史记录中按 Ctrl 选中同一 URL 的两个版本")
+        a, b = sorted(x["版本"] for x in rows)
+        self.service_view(
+            "history compare", "版本对比", url=rows[0]["URL"], before=a, after=b
+        )
+
+    def change_tasks(self, verify=False):
+        rows = self.selected()
+        if not rows or self.nav.currentItem().text() != "优化任务":
+            return self.failed("请在优化任务中选择任务")
+        if verify:
+            status = "已验证"
+        else:
+            status, ok = QInputDialog.getItem(
+                self,
+                "批量更新",
+                "目标状态",
+                ["待处理", "处理中", "已完成", "待复检", "已忽略"],
+                0,
+                False,
+            )
+            if not ok:
+                return
+        self.load("状态", ([x["任务ID"] for x in rows], status))
 
     def tasks(self):
         rows = [

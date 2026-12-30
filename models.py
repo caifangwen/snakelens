@@ -19,11 +19,25 @@ class Input(BaseModel):
     timeout: int = Field(18, ge=1, le=180)
     max_pages: int = Field(50, ge=1, le=500)
     depth: int = Field(0, ge=0, le=12)
+    incremental: bool = False
     cache_only: bool = False
     force_refresh: bool = False
     output: str = ""
     file: str = ""
     job_id: str = Field("", pattern="^([a-f0-9]{32})?$")
+    task_ids: list[str] = []
+    task_status: str = ""
+    before: int = Field(0, ge=0)
+    after: int = Field(0, ge=0)
+    site: str = ""
+    start_date: str = ""
+    end_date: str = ""
+    allow_google: bool = False
+    split_date: str = ""
+    days: int = Field(28, ge=1, le=3660)
+    country: str = ""
+    device: str = ""
+    resume: bool = False
     dry_run: bool = False
     background: bool = False
 
@@ -56,7 +70,7 @@ class Result(BaseModel):
     issues: list[SEOIssue] = []
     warnings: list[str] = []
     errors: list[dict] = []
-    metadata: dict = {"rules": "1.0"}
+    metadata: dict = {"rules": "1.1"}
     pagination: dict = {}
     artifacts: list[str] = []
 

@@ -31,6 +31,24 @@ async def test():
             "project: default\nsteps:\n  - action: technical_audit\n  - action: keyword_coverage"
         )
         assert len(call("workflow", "run", "--file", str(wf))["data"]) == 2
+        assert (
+            call("workflow", "run", "--file", str(wf), "--resume")["summary"]["resumed"]
+            == 2
+        )
+        assert len(call("breakdown", "list", "--url", u)["data"]) == 8
+        assert call("gsc", "sync", "--site", "sc-domain:example.com", code=10)["errors"]
+        assert call(
+            "gsc",
+            "inspect",
+            "--site",
+            "sc-domain:example.com",
+            "--url",
+            u,
+            "--allow-google",
+            code=10,
+        )["errors"]
+        assert call("gsc", "compare", "--split-date", "2026-01-01")["data"] == []
+        assert call("tasks", "create", "--url", u)["status"] == "completed"
         j = call("audit", "website", "--async")["job_id"]
         params = StdioServerParameters(
             command=exe[0],
@@ -45,6 +63,20 @@ async def test():
                 result = await s.call_tool("audit_page", {"url": u})
                 assert result.structuredContent["data"] == cli["data"], result.content
                 assert (await s.call_tool("list_urls", {"project": "../bad"})).isError
+                pages = await s.call_tool("list_urls", {"limit": 1})
+                pid = pages.structuredContent["data"][0]["page_id"]
+                audit = await s.read_resource("seo://pages/" + pid + "/audit")
+                assert json.loads(audit.contents[0].text)["data"] == cli["data"]
+                job = await s.read_resource("seo://jobs/" + j)
+                assert json.loads(job.contents[0].text)["data"][0]["job_id"] == j
+                assert (
+                    len(
+                        (
+                            await s.call_tool("get_score_breakdown", {"url": u})
+                        ).structuredContent["data"]
+                    )
+                    == 8
+                )
                 print(
                     "MCP OK",
                     len(tools),

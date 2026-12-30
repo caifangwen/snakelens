@@ -1,8 +1,11 @@
 from mcp.server.fastmcp import FastMCP
-from service import execute, Input, Result, root
+from service import execute, Input, Result, root, path, DB, jobs
 from uuid import uuid4
 
 TOOLS = {
+    "get_score_breakdown": "breakdown list",
+    "near_duplicate_pages": "near list",
+    "related_pages": "related list",
     "semantic_analysis": "semantic analyze",
     "analyze_content_quality": "quality analyze",
     "validate_schema": "validation list",
@@ -40,6 +43,7 @@ TOOLS = {
     "audit_technical_seo": "technical audit",
     "analyze_internal_links": "links list",
     "get_gsc_performance": "gsc performance",
+    "get_index_inspections": "inspections list",
     "get_gsc_queries": "queries list",
     "get_gsc_pages": "gsc performance",
     "get_seo_opportunities": "opportunities list",
@@ -50,6 +54,10 @@ TOOLS = {
     "get_job_status": "jobs status",
     "get_job_result": "jobs result",
     "list_jobs": "jobs list",
+    "compare_gsc_periods": "gsc compare",
+    "create_optimization_tasks": "tasks create",
+    "pause_job": "jobs pause",
+    "resume_job": "jobs resume",
     "cancel_job": "jobs cancel",
 }
 PROMPTS = dict(
@@ -90,7 +98,59 @@ def server(read_only=False):
                 ),
             )
 
-        def crawl(url: str, project: str = "default", max_pages: int = 20) -> Result:
+        def snapshots(
+            url: str,
+            project: str = "default",
+            before: int = 0,
+            after: int = 0,
+            limit: int = 25,
+            offset: int = 0,
+        ) -> Result:
+            return execute(
+                cmd,
+                Input(
+                    project=project,
+                    url=url,
+                    before=before,
+                    after=after,
+                    limit=min(limit, 100),
+                    offset=offset,
+                ),
+            )
+
+        def periods(
+            split_date: str,
+            project: str = "default",
+            days: int = 28,
+            country: str = "",
+            device: str = "",
+            url: str = "",
+            limit: int = 25,
+            offset: int = 0,
+        ) -> Result:
+            return execute(
+                cmd,
+                Input(
+                    project=project,
+                    split_date=split_date,
+                    days=days,
+                    country=country,
+                    device=device,
+                    url=url,
+                    limit=min(limit, 100),
+                    offset=offset,
+                ),
+            )
+
+        def tasks(url: str, project: str = "default") -> Result:
+            return execute(cmd, Input(project=project, url=url))
+
+        def crawl(
+            url: str,
+            project: str = "default",
+            max_pages: int = 20,
+            incremental: bool = False,
+        ) -> Result:
             return execute(
                 cmd,
                 Input(
@@ -98,7 +158,8 @@ def server(read_only=False):
                     url=url,
                     background=True,
                     max_pages=min(max_pages, 50),
-                    force_refresh=True,
+                    force_refresh=not incremental,
+                    incremental=incremental,
                     render="static",
                 ),
             )
@@ -127,6 +188,9 @@ def server(read_only=False):
         if cmd.startswith("jobs") and cmd != "jobs list":
             return job
         return {
+            "history compare": snapshots,
+            "gsc compare": periods,
+            "tasks create": tasks,
             "mapping add": add,
             "project create": create,
             "report export": report,
@@ -134,11 +198,17 @@ def server(read_only=False):
 
     for name, cmd in TOOLS.items():
         fn = factory(cmd)
-        if read_only and (fn.__name__ not in ("get", "job") or cmd == "jobs cancel"):
+        if read_only and (
+            fn.__name__ not in ("get", "snapshots", "periods", "job")
+            or cmd in ("jobs cancel", "jobs pause", "jobs resume")
+        ):
             continue
         note = {
+            "snapshots": "指定同一 URL 两个递增版本 ID，默认最近两版。",
+            "periods": "按导入日期比较前后两个窗口。split_date 使用 YYYY-MM-DD，属于后期。",
             "get": "读取现有记录，最多100行。",
             "job": "需任务 ID。",
+            "tasks": "将指定 URL 的已检测技术问题、缺失词和缺口追加为任务。",
             "add": "追加 URL 关键词，不替换。",
             "crawl": "后台静态抓取，最多50页。",
             "create": "创建项目。",
@@ -177,6 +247,46 @@ def server(read_only=False):
             "seo://projects/{project_id}" + suffix,
             name="project" + suffix.replace("/", "_"),
         )(resource(cmd))
+
+    def page_resource(cmd):
+        def read_page(page_id: str) -> str:
+            project, _, idx = page_id.rpartition(".")
+            if (
+                not idx.isascii()
+                or not idx.isdecimal()
+                or len(idx) > 16
+                or not path(project).is_file()
+            ):
+                raise ValueError("未知页面")
+            rows = DB(path(project)).sql(
+                "select url from snapshots where id=?", int(idx)
+            )
+            if not rows:
+                raise ValueError("未知页面")
+            return execute(
+                cmd, Input(project=project, url=rows[0][0], limit=25, cache_only=True)
+            ).model_dump_json()
+
+        return read_page
+
+    for kind, cmd in {
+        "audit": "audit page",
+        "content": "extract list",
+        "keywords": "keywords analyze",
+    }.items():
+        m.resource("seo://pages/{page_id}/" + kind, name="page_" + kind)(
+            page_resource(cmd)
+        )
+
+    @m.resource("seo://jobs/{job_id}")
+    def job_info(job_id: str) -> str:
+        checked = Input(job_id=job_id)
+        found = jobs.index().sql("select project from jobs where id=?", checked.job_id)
+        if not found:
+            raise ValueError("未知任务")
+        return execute(
+            "jobs status", Input(job_id=job_id, project=found[0][0])
+        ).model_dump_json()
 
     def prompt(name, order):
         def task(project: str) -> str:

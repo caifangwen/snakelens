@@ -20,5 +20,7 @@ spider.ref
 *.key
 *.pfx
 credentials*.json
+client_secret*.json
+*oauth*client*.json
 token*.json
 !/real.db

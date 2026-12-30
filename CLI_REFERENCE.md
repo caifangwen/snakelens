@@ -6,8 +6,16 @@
 - --render static、auto 或 dynamic。--depth 最大 12，website 默认 2，--timeout 按秒，--max-pages 每次 1 到 500。--cache-only 禁止抓取，单页有成功快照会复用，--force-refresh 强制复抓。--verbose 抓取日志到 stderr。
 - --page-type 如 产品、博客，--prefix 为完整 URL 前缀。--fields 逗号分隔中文列名。--offset 从 0 开始，--limit 默认 100，最大 10000。分页作用于输出，整站分析仍需读入数据。
 - --format json、jsonl、csv、markdown、table、xlsx、html。默认 JSON。--output 可指定本地文件。综合报告用 report export --output report.xlsx，也支持 .json、.html。--dry-run 返回操作名。--fail-on-severity high 或 medium 使本页匹配问题返回 1。
-- --async 在独立进程运行，jobs status/result/pause/resume/cancel --job-id 配合同一项目。暂停取消在抓取页之间生效，其他计算阶段可能继续到完成。--async 的结果存于 jobs result。日志只存最近进度。
-- 退出码 0 成功，1 执行失败或严重性门槛，2 参数错误，3 抓取失败，4 项目缺失，5 缓存不可用，6 部分成功，7 取消，8 文件或数据库错误，9 模型不可用，10 授权错误预留。部分网络或库异常可能落入通用错误。内容问题本身不导致失败。
+- --async 在独立进程运行，jobs status/result/pause/resume/cancel --job-id 配合同一项目。暂停取消在抓取页之间生效，其他计算阶段可能继续到完成。--async 的结果存于 jobs result。进度包含最近 30 条日志、阶段和处理量。jobs retry --job-id 可重试失败、部分成功或已取消任务。全站任务重试将重新发起抓取。
+- 退出码 0 成功，1 执行失败或严重性门槛，2 参数错误，3 抓取失败，4 项目缺失，5 缓存不可用，6 部分成功，7 取消，8 文件或数据库错误，9 模型不可用，10 授权或权限错误。部分网络或库异常可能落入通用错误。内容问题本身不导致失败。
+## 分析和复检
+- crawl page / website --incremental 尝试发送静态 HTTP 验证标头，304 时复用原文，保留本次实际响应状态。--render static 用于明确选择静态抓取。
+- history compare --url URL 默认比较最近两版，--before 1 --after 3 可指定 snapshot ID。原始区域取自快照，当前规则开头的字段采用同一份最新配置与词表重算。
+- gsc sync --site sc-domain:example.com --start-date 2026-10-01 --end-date 2026-10-28 --allow-google 与 gsc inspect --site sc-domain:example.com --url https://example.com/ --allow-google 需要 GUI 预先授权。searchdata list 查看接口原始明细，inspections list 查看已有检查。项目配置 GSC资源 指定参与分析的资源，空值只用导入表。
+- gsc compare --split-date 2026-10-29 --days 28 --country usa --device MOBILE。分界日属于后一期，国家设备可省略。
+- tasks create --url URL 批量追加技术问题、未覆盖及位置不合理关键词和模板缺口。tasks update --task-ids ID1,ID2 --task-status 已完成。刷新页面快照后调用 tasks verify --task-ids ID1,ID2。仅支持有确定规则的复检，无法判定的任务请人工复核。
+- breakdown list 查看八项评分依据。near list 查找近似正文，related list 查看相关页面，clusters list 查看主题、参考页与相似度。
+- workflow run --file examples/conditional.yaml --dry-run 查看步骤和依赖，用 --resume 复用同一配置的成功检查点。
 ## Python
 从项目根目录导入。SDK 直接调用 service.execute。client.call 接受下表命令及 API_SCHEMA.json 的 Input 字段，不含 project，项目在构造时传入。
 ~~~python
@@ -20,6 +28,9 @@ print(client.call("keywords analyze",limit=10).data)
 - seo serpstats list · SERP分布
 - seo languages list · 语言关系
 - seo quality analyze · 内容质量
+- seo breakdown list · 评分明细
+- seo near list · 近似正文
+- seo related list · 主题关系
 - seo validation list · 结构化校验
 - seo recommend list · 内链建议
 - seo indexability list · 索引检查
@@ -54,10 +65,18 @@ print(client.call("keywords analyze",limit=10).data)
 - seo schema list · 结构化数据
 - seo gsc import · 搜索表现
 - seo gsc performance · 搜索表现
+- seo gsc compare · 搜索表现
+- seo gsc sync · 搜索表现
+- seo gsc inspect · 搜索表现
+- seo inspections list · Google索引
+- seo searchdata list · 搜索接口数据
 - seo queries list · GSC
 - seo opportunities list · 优化机会
 - seo ai list · AI建议
 - seo tasks list · 优化任务
+- seo tasks create · 优化任务
+- seo tasks update · 优化任务
+- seo tasks verify · 优化任务
 - seo history list · 历史记录
 - seo history compare · 历史记录
 - seo report export · 概览
@@ -67,6 +86,7 @@ print(client.call("keywords analyze",limit=10).data)
 - seo jobs cancel · jobs
 - seo jobs pause · jobs
 - seo jobs resume · jobs
+- seo jobs retry · jobs
 - seo config show · config
 - seo workflow run · workflow
 - seo duplicates list · 重复内容

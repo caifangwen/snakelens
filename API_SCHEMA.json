@@ -87,6 +87,11 @@
         "title": "Depth",
         "type": "integer"
       },
+      "incremental": {
+        "default": false,
+        "title": "Incremental",
+        "type": "boolean"
+      },
       "cache_only": {
         "default": false,
         "title": "Cache Only",
@@ -112,6 +117,78 @@
         "pattern": "^([a-f0-9]{32})?$",
         "title": "Job Id",
         "type": "string"
+      },
+      "task_ids": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Task Ids",
+        "type": "array"
+      },
+      "task_status": {
+        "default": "",
+        "title": "Task Status",
+        "type": "string"
+      },
+      "before": {
+        "default": 0,
+        "minimum": 0,
+        "title": "Before",
+        "type": "integer"
+      },
+      "after": {
+        "default": 0,
+        "minimum": 0,
+        "title": "After",
+        "type": "integer"
+      },
+      "site": {
+        "default": "",
+        "title": "Site",
+        "type": "string"
+      },
+      "start_date": {
+        "default": "",
+        "title": "Start Date",
+        "type": "string"
+      },
+      "end_date": {
+        "default": "",
+        "title": "End Date",
+        "type": "string"
+      },
+      "allow_google": {
+        "default": false,
+        "title": "Allow Google",
+        "type": "boolean"
+      },
+      "split_date": {
+        "default": "",
+        "title": "Split Date",
+        "type": "string"
+      },
+      "days": {
+        "default": 28,
+        "maximum": 3660,
+        "minimum": 1,
+        "title": "Days",
+        "type": "integer"
+      },
+      "country": {
+        "default": "",
+        "title": "Country",
+        "type": "string"
+      },
+      "device": {
+        "default": "",
+        "title": "Device",
+        "type": "string"
+      },
+      "resume": {
+        "default": false,
+        "title": "Resume",
+        "type": "boolean"
       },
       "dry_run": {
         "default": false,
@@ -286,7 +363,7 @@
       "metadata": {
         "additionalProperties": true,
         "default": {
-          "rules": "1.0"
+          "rules": "1.1"
         },
         "title": "Metadata",
         "type": "object"

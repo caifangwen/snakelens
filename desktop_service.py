@@ -17,6 +17,8 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                     isinstance(DEFAULT[k], (int, float)) and isinstance(v, (int, float))
                 ):
                     raise ValueError("配置格式错误 " + k)
+            if not 0 < c["主题阈值"] <= 1:
+                raise ValueError("主题阈值范围为 (0,1]")
             for w in c["权重"].values():
                 if len(w) != 8 or min(w) < 0 or sum(w) <= 0:
                     raise ValueError("权重需八个非负数字且总和非零")
@@ -53,18 +55,12 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                 ],
             )
         elif op == "任务":
-            old = db.get("优化任务")
-            for x in arg:
-                old.append(
-                    dict(
-                        URL=x["URL"],
-                        问题=x.get("问题") or x.get("状态") or "复核页面",
-                        状态="待处理",
-                        创建=now(),
-                        证据=x,
-                    )
-                )
-            db.put("优化任务", old)
+            optimization.add(db, arg)
+        elif op == "状态":
+            ids, status = arg
+            optimization.change(
+                db, ids, status, build(db, True) if status == "已验证" else None
+            )
         elif op == "AI":
             url, key, report = arg
             suggest(db, c, url, key, report)

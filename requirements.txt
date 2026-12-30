@@ -19,3 +19,5 @@ filelock
 onnxruntime
 tokenizers
 numpy
+google-auth-oauthlib
+pywin32

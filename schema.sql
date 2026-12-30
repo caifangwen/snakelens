@@ -3,4 +3,5 @@ CREATE TABLE IF NOT EXISTS queue(url TEXT PRIMARY KEY,depth INTEGER,state TEXT,e
 CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY,url TEXT,stamp TEXT,raw TEXT,dom TEXT,data TEXT);
 CREATE INDEX IF NOT EXISTS versions ON snapshots(url,id);
 CREATE TABLE IF NOT EXISTS records(kind TEXT PRIMARY KEY,items TEXT);
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS analysis_cache(url TEXT PRIMARY KEY, signature TEXT NOT NULL, payload TEXT NOT NULL);
+PRAGMA user_version=2;

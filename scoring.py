@@ -18,6 +18,27 @@ NEED = {
 for k in ["集合", "产品列表", "产品标签"]:
     WEIGHTS[k] = WEIGHTS["产品分类"]
     NEED[k] = NEED["产品分类"]
+for names, parts, weights in [
+    ("服务列表", "H1 列表 正文 CTA", [20, 15, 15, 15, 10, 10, 10, 5]),
+    (
+        "博客列表 博客分类 专题 标签 作者",
+        "H1 列表 正文",
+        [15, 15, 15, 15, 10, 15, 15, 0],
+    ),
+    ("支柱 指南", "H1 导言 H2 列表 引用", [15, 20, 15, 15, 15, 5, 10, 5]),
+    ("对比", "H1 H2 规格 结论", [15, 15, 20, 20, 10, 10, 5, 5]),
+    ("FAQ", "H1 FAQ 正文", [15, 20, 20, 15, 10, 10, 10, 0]),
+    ("案例", "H1 H2 正文 CTA", [15, 15, 10, 20, 10, 10, 10, 10]),
+    ("应用 解决方案", "H1 应用 案例 CTA", [15, 15, 15, 20, 10, 10, 5, 10]),
+    ("品牌 关于", "H1 正文", [10, 10, 15, 20, 10, 15, 10, 10]),
+    ("联系 落地页", "H1 正文 CTA", [10, 10, 15, 20, 5, 15, 10, 15]),
+    ("资源", "H1 正文 锚文本", [10, 15, 15, 15, 10, 15, 15, 5]),
+    ("政策", "H1 正文", [0, 0, 0, 35, 15, 40, 10, 0]),
+]:
+    for name in names.split():
+        if sum(weights):
+            WEIGHTS[name] = weights.copy()
+            NEED[name] = parts
 TARGET = {
     "核心": "Title,H1,正文",
     "Primary": "Title,H1,正文",
@@ -206,4 +227,63 @@ def audit(p, rows, c):
                 zip("核心 辅助 意图 完整度 结构 技术 内链 信任".split(), values)
             ),
         )
+        evidence = [
+            [
+                x["关键词"]
+                for x in rows
+                if primary(x)
+                and x["状态"] not in ("精确覆盖", "变体覆盖", "不适用", "未执行检测")
+            ],
+            [
+                x["关键词"]
+                for x in rows
+                if not primary(x)
+                and x["状态"] not in ("精确覆盖", "变体覆盖", "不适用", "未执行检测")
+            ],
+            {"页面意图": p["意图"], "有效样本": len(intents), "一致": sum(intents)},
+            missing,
+            {"有正文": bool(a["正文"]), "有H2": bool(a.get("H2"))},
+            problems,
+            sum(bool(l["内部"] and l["锚文本"]) for l in p["链接"]),
+            [area for area in ("作者", "案例", "CTA") if a[area]],
+        ]
+        rules = [
+            "核心目标区域加权命中率",
+            "非核心目标区域加权命中率",
+            "已绑定意图一致比例",
+            "模板区域识别比例",
+            "正文、H2 各一半",
+            "基础技术检查通过比例",
+            "有带锚文本的内链",
+            "作者、案例或 CTA 至少一项",
+        ]
+        suggestions = [
+            "核对缺失的目标区域",
+            "补充相关信息，避免堆砌",
+            "核对页面与关键词意图",
+            "检查提取规则或补足缺失模块",
+            "检查正文和小标题",
+            "逐项核对技术问题",
+            "增加相关页面的描述性锚文本",
+            "核实信任信息或转化入口",
+        ]
+        result["明细"] = [
+            dict(
+                URL=u,
+                类型=k,
+                评分项=label,
+                权重=w,
+                规则=rules[i],
+                百分制=v,
+                计入总分=(
+                    round(w * v / active, 3) if w and v is not None and active else None
+                ),
+                状态="不适用" if not w else "未执行" if v is None else "已检测",
+                证据=evidence[i],
+                建议=suggestions[i] if w and v is not None and v < 100 else "",
+            )
+            for i, (label, w, v) in enumerate(
+                zip(result["分项百分制"], weights, values)
+            )
+        ]
     return result

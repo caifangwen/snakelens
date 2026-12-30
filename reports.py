@@ -1,3 +1,4 @@
+import hashlib
 from collections import Counter, defaultdict
 from statistics import mean
 from analysis import words, norm, extract
@@ -9,14 +10,19 @@ from urllib.parse import urlsplit
 
 def metrics(rows):
     def total(k):
-        if rows and all(str(x.get(k, "")).strip() for x in rows):
+        if rows and all(
+            x.get(k) is not None and str(x.get(k, "")).strip() for x in rows
+        ):
             return sum(float(x[k]) for x in rows)
 
     i = total("曝光")
     c = total("点击")
     pos = (
         sum(float(x["曝光"]) * float(x["排名"]) for x in rows) / i
-        if i and all(str(x.get("排名", "")).strip() for x in rows)
+        if i
+        and all(
+            x.get("排名") is not None and str(x.get("排名", "")).strip() for x in rows
+        )
         else None
     )
     return dict(
@@ -34,17 +40,26 @@ def group(rows, key):
     return result
 
 
-def build(db, reparse=False):
+def build(db, reparse=False, progress=lambda value: None):
     c = {**DEFAULT, **db.get("配置", {})}
     pages = db.latest()
     manual = db.get("人工", {})
     rows = db.get("关键词映射")
-    gsc = db.get("GSC")
+    imported = db.get("GSC")
+    api = db.get("搜索接口数据")
+    site = c.get("GSC资源")
+    gsc = [x for x in api if x["资源"] == site] if site else imported
     competitors = db.get("竞品")
-    r = {k: db.get(k) for k in ["优化任务", "AI建议", "SERP"]}
+    from optimization import entries
+
+    r = {k: db.get(k) for k in ["AI建议", "SERP"]}
+    r["优化任务"] = entries(db)
     r.update(
         关键词映射=rows,
         GSC=gsc,
+        GSC导入=imported,
+        搜索接口数据=api,
+        Google索引=db.get("Google索引"),
         竞品=competitors,
         抓取队列=[
             dict(URL=u, 深度=d, 状态=s, 错误=e)
@@ -62,13 +77,59 @@ def build(db, reparse=False):
     queries = group(gsc, "URL")
     valid = {}
     terms = {}
-    for u, p in pages.items():
+    cached = dict(db.sql("select url,signature from analysis_cache")) if reparse else {}
+    writes = []
+    precomputed = {}
+    settings = [c.get(k) for k in ("分类", "区域", "阈值", "语义阈值")]
+    for idx, (u, p) in enumerate(pages.items()):
+        if idx % 10 == 0:
+            progress(dict(stage="页面分析", pages=idx, total_pages=len(pages)))
         if "错误" not in p:
             if reparse:
-                raw, dom = db.sql(
-                    "select raw,dom from snapshots where id=?", p["版本"]
-                )[0]
-                p.update(extract(p["最终地址"], dom or raw, c, manual.get(u, {})))
+                plan = mapping[u]
+                reusable = not any(x.get("模式") == "语义" for x in plan)
+                signature = hashlib.sha256(
+                    dump(
+                        [
+                            "extract-2",
+                            p.get("哈希") or p["版本"],
+                            p["最终地址"],
+                            settings,
+                            manual.get(u),
+                            plan,
+                        ]
+                    ).encode()
+                ).hexdigest()
+                if reusable and cached.get(u) == signature:
+                    fields, results = json.loads(
+                        db.sql("select payload from analysis_cache where url=?", u)[0][
+                            0
+                        ]
+                    )
+                    p.update(fields)
+                else:
+                    raw, dom = db.sql(
+                        "select raw,dom from snapshots where id=?", p["版本"]
+                    )[0]
+                    fields = extract(p["最终地址"], dom or raw, c, manual.get(u, {}))
+                    p.update(fields)
+                    results = []
+                    for i, kw in enumerate(plan):
+                        if i % 25 == 0:
+                            progress(
+                                dict(
+                                    stage="关键词检测",
+                                    keywords=len(precomputed) + i,
+                                    total_keywords=len(rows),
+                                )
+                            )
+                        results.append(match(kw, p, c))
+                    if reusable:
+                        writes.append((u, signature, dump([fields, results])))
+                        if len(writes) >= 25:
+                            db.cache_write(writes)
+                            writes.clear()
+                precomputed.update((id(kw), value) for kw, value in zip(plan, results))
             valid[u] = p
             a = p["区域"]
             for z, t in a.items():
@@ -99,8 +160,14 @@ def build(db, reparse=False):
                 **{k: v for k, v in p.items() if k not in ("区域", "链接", "URL")},
             )
         )
-    for row in rows:
-        r["关键词分布"].append(match(row, valid.get(row["URL"]), c))
+    db.cache_write(writes)
+    for idx, row in enumerate(rows):
+        if not reparse and idx % 25 == 0:
+            progress(dict(stage="关键词检测", keywords=idx, total_keywords=len(rows)))
+        r["关键词分布"].append(
+            precomputed.get(id(row)) or match(row, valid.get(row["URL"]), c)
+        )
+    progress(dict(stage="跨页分析", keywords=len(rows), pages=len(pages)))
     for x in r["关键词分布"]:
         if x["状态"] in ["未覆盖", "位置不合理"]:
             r["缺失词"].append(x)
@@ -146,11 +213,13 @@ def build(db, reparse=False):
     for us in duplicates.values():
         if len(us) > 1:
             r["重复内容"].append(dict(URL=us[0], 相同正文=us[1:]))
+    r["评分明细"] = []
     byurl = group(r["关键词分布"], "URL")
     for u, p in valid.items():
         if u in rivals:
             continue
         result = audit(p, byurl[u], c)
+        r["评分明细"].extend(result.pop("明细", []))
         r["审计评分"].append(result)
         for issue in result["问题"]:
             r["技术问题"].append(dict(URL=u, 问题=issue, 类型=p["类型"]))
@@ -164,14 +233,11 @@ def build(db, reparse=False):
                 外链=sum(not l["内部"] for l in p["链接"]),
             )
         )
-        top = terms[u].most_common(15)
-        r["主题集群"].append(
-            dict(
-                URL=u,
-                主题=manual.get(u, {}).get("主题") or (top[0][0] if top else ""),
-                候选词频=top,
-            )
-        )
+    from topics import analyze
+
+    r["主题集群"], r["近似正文"], r["主题关系"] = analyze(
+        valid, terms, rivals, manual, c["主题阈值"]
+    )
     for rival in competitors:
         u = rival.get("本站")
         v = rival["URL"]
@@ -203,6 +269,7 @@ def build(db, reparse=False):
     ]
     scores = [x["评分"] for x in r["审计评分"] if x["评分"] != None]
     overview = dict(
+        搜索数据来源=site or "导入表",
         抓取地址=len(pages),
         本站成功=len(r["审计评分"]),
         目标词=len(rows),
@@ -212,7 +279,8 @@ def build(db, reparse=False):
         **coverage(r["关键词分布"]),
         **metrics(gsc),
         生成时间=now(),
-        规则="1.0 · 内部指标",
+        主题集群数=len({x["集群ID"] for x in r["主题集群"] if x["集群ID"]}),
+        规则="1.1 · 内部指标",
     )
     from diagnostics import extra
 

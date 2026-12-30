@@ -1,16 +1,19 @@
-import hashlib, sqlite3, re, difflib
+import hashlib, sqlite3, re, os
 from filelock import FileLock
 from store import DB, root, Path, now, json, dump
 from models import Input, Result, SEOIssue
 from reports import build, DEFAULT, clean, coverage
 from crawl import run
 from files import parse, read, export, fmt
-import jobs
+import jobs, optimization, google_search
 
 VIEWS = dict(
     serpstats="SERP分布",
     languages="语言关系",
     quality="内容质量",
+    breakdown="评分明细",
+    near="近似正文",
+    related="主题关系",
     indexability="索引检查",
     validation="结构化校验",
     recommend="内链建议",
@@ -37,18 +40,20 @@ VIEWS = dict(
     schema="结构化数据",
     gsc="搜索表现",
     queries="GSC",
+    inspections="Google索引",
+    searchdata="搜索接口数据",
     opportunities="优化机会",
     ai="AI建议",
     tasks="优化任务",
     history="历史记录",
     report="概览",
-    **{"content-gap": "内容缺口"}
+    **{"content-gap": "内容缺口"},
 )
 
 
 def path(name):
     Input(project=name)
-    if name != name.strip() or Path(name).is_reserved():
+    if name != name.strip() or os.path.isreserved(name):
         raise ValueError("无效项目名")
     return root / (name + ".db")
 
@@ -71,24 +76,20 @@ def merge(db, kind, items):
     db.put(kind, rows)
 
 
-def compare(db, u):
-    versions = db.sql(
-        "select id,data from snapshots where url=? order by id desc limit 2", u
-    )
-    if len(versions) != 2:
-        return []
-    (b, new), (a, old) = versions
-    old, new = json.loads(old), json.loads(new)
-    return [
-        dict(URL=u, 之前=a, 之后=b, 字段=k, 旧值=old.get(k), 新值=new.get(k))
-        for k in ["HTTP", "类型", "Canonical", "Robots", "哈希", "词数", "区域", "链接"]
-        if old.get(k) != new.get(k)
-    ]
+from comparisons import compare, gsc_period
 
 
 def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
     r = Result(command=cmd, project_id=q.project, job_id=q.job_id or None)
     try:
+        if cmd == "workflow run":
+            from seo_workflow import parse, workflow
+
+            project, *_ = parse(q)
+            q = q.model_copy(update={"project": project})
+            r.project_id = project
+            if q.dry_run:
+                return workflow(q, r, log, control)
         if q.dry_run:
             r.data = [dict(action=cmd, project=q.project)]
             return r
@@ -99,6 +100,9 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             return r
         if cmd.startswith("jobs "):
             r.data = jobs.query(cmd.split()[1], q)
+            if cmd == "jobs retry":
+                r.job_id = r.data[0]["job_id"]
+                r.status = r.data[0]["status"]
             return r
         if q.background:
             r.job_id = jobs.start(cmd, q)
@@ -106,6 +110,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             r.data = jobs.query(
                 "status", q.model_copy(update={"job_id": r.job_id, "offset": 0})
             )
+            r.status = r.data[0]["status"]
             return r
         if cmd == "workflow run":
             from seo_workflow import workflow
@@ -126,6 +131,27 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 r.data = [
                     {k: c[k] for k in ["站点", "模式", "深度", "上限", "超时", "语言"]}
                 ]
+                return r
+            if cmd in ("gsc sync", "gsc inspect"):
+                if not q.allow_google:
+                    return r.fail(10, "需要 --allow-google 明确允许本次 Google 请求")
+                if cmd == "gsc sync":
+                    records = google_search.search(
+                        db, q.project, q.site, q.start_date, q.end_date, control, log
+                    )
+                    r.data = [
+                        dict(
+                            资源=q.site,
+                            返回行数=len(records),
+                            开始日期=q.start_date,
+                            结束日期=q.end_date,
+                        )
+                    ]
+                    r.warnings.append(
+                        "Search Console 返回的数据可能不完整。无记录不代表零曝光。"
+                    )
+                else:
+                    r.data = [google_search.inspect_url(db, q.project, q.site, q.url)]
                 return r
             from semantic import available
 
@@ -169,6 +195,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 opts = dict(
                     c,
                     允许本机=False,
+                    增量=q.incremental,
                     深度=q.depth or (2 if action == "website" else 0),
                     上限=q.max_pages,
                     模式={"auto": "自动", "static": "静态", "dynamic": "动态"}[
@@ -176,12 +203,20 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                     ],
                     超时=q.timeout,
                 )
-                if not q.force_refresh and action == "page":
+                if not q.incremental and not q.force_refresh and action == "page":
                     cached = db.latest()
                     urls = [u for u in urls if u not in cached or cached[u].get("错误")]
                 if urls or action == "resume":
                     fetched = True
-                    run(db, urls, opts, log, control, action == "sitemap")
+                    run(
+                        db,
+                        urls,
+                        opts,
+                        log,
+                        control,
+                        action == "sitemap",
+                        log if q.job_id else None,
+                    )
             if not control():
                 r.status = "cancelled"
                 r.metadata["exit_code"] = 7
@@ -226,9 +261,35 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                         )
 
                 source = SemanticOverlay()
-            data = build(source, True)
+
+            def progress(payload):
+                if not control():
+                    raise InterruptedError()
+                if q.job_id:
+                    log(payload)
+
+            data = build(source, True, progress)
+            for rec in data["页面清单"]:
+                rec["page_id"] = f"{q.project}.{rec['版本']}"
             if gui:
                 return data
+            if cmd == "tasks update":
+                r.data = optimization.change(db, q.task_ids, q.task_status)
+                return r
+            if cmd == "tasks verify":
+                r.data = optimization.change(db, q.task_ids, "", data)
+                return r
+            if cmd == "tasks create":
+                if not q.url:
+                    raise ValueError("需要指定 URL")
+                selected = [
+                    x
+                    for k in ("技术问题", "缺失词", "内容缺口")
+                    for x in data[k]
+                    if x["URL"] == clean(q.url)
+                ]
+                r.data = optimization.add(db, selected)
+                return r
             target = (
                 clean(q.url)
                 if q.url and cmd not in ("crawl website", "crawl sitemap")
@@ -279,7 +340,21 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             if base == "coverage" and (target or q.prefix or q.page_type):
                 rows = [coverage([x for x in data["关键词分布"] if keep(x)])]
             elif cmd == "history compare":
-                rows = compare(db, target)
+                rows = list(compare(db, target, q.before, q.after))
+                r.metadata["comparison"] = (
+                    "原始区域与历史类型保留，评分与映射使用当前规则重算"
+                )
+            elif cmd == "gsc compare":
+                rows, missed = gsc_period(
+                    [x for x in data["GSC"] if keep(x)],
+                    q.split_date,
+                    q.days,
+                    q.country,
+                    q.device,
+                )
+                if missed:
+                    r.warnings.append(f"{missed} 行日期缺失或无效，已跳过")
+                r.warnings.append("区间变化不能单独证明因果关系")
             elif base not in ("report", "project"):
                 rows = [x for x in rows if keep(x)]
             if cmd == "report export":
@@ -325,6 +400,14 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             return r
     except (ValueError, KeyError, TypeError) as e:
         return r.fail(2, str(e)[:300])
+    except google_search.AuthorizationError as exc:
+        return r.fail(10, str(exc))
+    except google_search.SourceError as exc:
+        return r.fail(5, str(exc))
+    except InterruptedError:
+        r.status = "cancelled"
+        r.metadata["exit_code"] = 7
+        return r
     except (OSError, sqlite3.Error) as e:
         return r.fail(8, str(e)[:300])
     except Exception as e:

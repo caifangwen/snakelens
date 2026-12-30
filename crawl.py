@@ -1,4 +1,4 @@
-import socket, ipaddress, time, hashlib, re, gzip
+import json, socket, ipaddress, time, hashlib, re, gzip
 from urllib.parse import urlsplit, urljoin, urldefrag
 from urllib.robotparser import RobotFileParser
 import urllib3, certifi
@@ -14,6 +14,7 @@ DEFAULT = dict(
     模式="静态",
     等待CSS="",
     等待毫秒=900,
+    增量=False,
     移动=False,
     深度=0,
     上限=100,
@@ -26,10 +27,12 @@ DEFAULT = dict(
     UA="WebsiteSEOAuditor/1.0",
     必需={},
     语义阈值=0.72,
+    主题阈值=0.35,
     分类={},
     区域={},
     权重={},
     阈值=88,
+    GSC资源="",
     AI地址="",
     模型="",
     提示="根据证据列出原文、区域、建议、理由、优先级及置信度。",
@@ -59,7 +62,7 @@ class Client:
         self.rules = {}
         self.last = 0
 
-    def request(self, url, robots=False):
+    def request(self, url, robots=False, conditional=None):
         c = self.c
         u = urlsplit(clean(url))
         host = u.hostname
@@ -104,6 +107,7 @@ class Client:
                 "GET",
                 u._replace(scheme="", netloc="").geturl(),
                 headers={
+                    **(conditional or {}),
                     "Host": u.netloc.encode("idna").decode(),
                     "User-Agent": c["UA"],
                 },
@@ -120,11 +124,13 @@ class Client:
             finally:
                 r.close()
 
-    def fetch(self, url):
+    def fetch(self, url, conditional=None):
         for step in range(8):
             for n in range(self.c["重试"] + 1):
                 try:
-                    s, h, b = self.request(url)
+                    s, h, b = self.request(
+                        url, conditional=conditional if step == 0 else None
+                    )
                     if s < 500 or n == self.c["重试"]:
                         break
                 except (OSError, urllib3.exceptions.HTTPError):
@@ -210,15 +216,13 @@ class Client:
             return page.content()
 
 
-def run(db, urls, c, log, control, sitemap=False):
+def run(db, urls, c, log, control, sitemap=False, progress=None):
     client = Client(c)
     if sitemap:
         urls = list(client.sitemap(clean(urls[0]), set()))
     if urls:
         seeds = list(dict.fromkeys(clean(x) for x in urls))
-        db.sql("delete from queue")
-        for x in seeds:
-            db.sql("insert into queue values(?,0,'等待','')", x)
+        db.reset_queue(seeds)
     for i in range(c["上限"]):
         if not control():
             break
@@ -230,20 +234,59 @@ def run(db, urls, c, log, control, sitemap=False):
         url, d = row[0]
         log(str(i + 1) + "  " + url)
         raw = dom = ""
+        children = []
         data = dict(URL=url)
+        previous = None
+        headers = {}
+        if c.get("增量") and c["模式"] != "动态":
+            old = db.sql(
+                "select raw,data from snapshots where url=? order by id desc limit 1",
+                url,
+            )
+            if old:
+                previous = json.loads(old[0][1])
+                if (
+                    previous.get("HTTP") == 200
+                    and previous["最终地址"] == url
+                    and not previous.get("错误")
+                    and not previous.get("渲染")
+                    and previous.get("UA") == c["UA"]
+                ):
+                    headers = {
+                        k: previous[src]
+                        for k, src in [
+                            ("If-None-Match", "ETag"),
+                            ("If-Modified-Since", "LastModified"),
+                        ]
+                        if previous.get(src)
+                    }
         try:
             t = time.monotonic()
-            final, s, h, b = client.fetch(url)
+            final, s, h, b = client.fetch(url, headers)
+            data.update(响应状态=s, UA=c["UA"])
+            if s == 304 and headers and final == url:
+                raw = old[0][0]
+                s = 200
+                data.update(
+                    复用原文=True,
+                    ETag=previous.get("ETag"),
+                    LastModified=previous.get("LastModified"),
+                    XRobots=previous.get("XRobots", ""),
+                )
+            data.update(
+                ETag=h.get("ETag", data.get("ETag")),
+                LastModified=h.get("Last-Modified", data.get("LastModified")),
+            )
             data.update(
                 最终地址=final,
                 HTTP=s,
                 毫秒=round((time.monotonic() - t) * 1000),
                 字节=len(b),
-                XRobots=h.get("X-Robots-Tag", ""),
+                XRobots=h.get("X-Robots-Tag", data.get("XRobots", "")),
             )
             if s != 200 or "html" not in h.get("Content-Type", "html").lower():
                 raise ValueError("非 HTML 或 HTTP " + str(s))
-            raw = UnicodeDammit(b, is_html=True).unicode_markup
+            raw = raw or UnicodeDammit(b, is_html=True).unicode_markup
             if (
                 c["模式"] == "动态"
                 or c["模式"] == "自动"
@@ -255,8 +298,11 @@ def run(db, urls, c, log, control, sitemap=False):
                 < 100
             ):
                 dom = client.render(final, raw)
+            data["渲染"] = bool(dom)
             data.update(extract(final, dom or raw, c, db.get("人工", {}).get(url, {})))
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
+            if previous and previous.get("哈希"):
+                data["内容变化"] = data["哈希"] != previous["哈希"]
             if d < c["深度"]:
                 for link in data["链接"]:
                     x = link["目标"]
@@ -265,18 +311,19 @@ def run(db, urls, c, log, control, sitemap=False):
                         and re.search(c["包含"], x)
                         and not (c["排除"] and re.search(c["排除"], x))
                     ):
-                        db.sql(
-                            "insert or ignore into queue values(?,?,'等待','')",
-                            x,
-                            d + 1,
-                        )
+                        children.append((x, d + 1))
         except Exception as exc:
             data["错误"] = str(exc)[:400]
             log(data["错误"])
-        db.save(url, raw, dom, data)
-        db.sql(
-            "update queue set state=?,error=? where url=?",
-            "失败" if "错误" in data else "完成",
-            data.get("错误", ""),
-            url,
-        )
+        db.commit_page(url, raw, dom, data, children if "错误" not in data else [])
+
+        if progress:
+            counts = dict(db.sql("select state,count(*) from queue group by state"))
+            progress(
+                dict(
+                    stage="抓取",
+                    processed=i + 1,
+                    pending=counts.get("等待", 0),
+                    errors=counts.get("失败", 0),
+                )
+            )
