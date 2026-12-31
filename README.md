@@ -17,8 +17,8 @@
 <p align="center"><a href="#快速开始">快速开始</a>　·　<a href="EXAMPLES.md">审计示例</a>　·　<a href="WORKFLOWS.md">工作流</a>　·　<a href="API_SCHEMA.json">数据结构</a>　·　<a href="#版权与许可">版权与许可</a></p>
 
 <p align="center">
-  <a href="https://github.com/caifangwen/snakelens/releases/latest/download/SnakeLens_Windows_x64.zip"><img src="https://img.shields.io/badge/Download%20latest-Windows%20x64-C51F3A?style=for-the-badge&amp;labelColor=242932" alt="下载最新版 Windows x64 ZIP"></a>
-  <br><a href="https://github.com/caifangwen/snakelens/releases/latest">发布说明、校验值与依赖源码</a>
+  <a href="https://github.com/caifangwen/snakelens/releases/latest/download/SnakeLens_Windows_x64.zip"><img src="https://img.shields.io/badge/SnakeLens%20v2.0.0-Windows%20x64%20ZIP-C51F3A?style=for-the-badge&amp;labelColor=242932" alt="下载 SnakeLens v2.0.0 Windows x64 ZIP"></a>
+  <br><a href="https://github.com/caifangwen/snakelens/releases/latest">发布说明与依赖源码</a>　·　<a href="https://github.com/caifangwen/snakelens/releases/latest/download/SHA256SUMS.txt">SHA256 校验文件</a>
 </p>
 
 输入网址，抓取页面并检查标题、正文、内链与关键词覆盖。点击问题行查看原文证据，修复后用历史快照对比变化。数据保存在本机。
@@ -36,7 +36,7 @@
 | [MCP](MCP_TOOLS.md) | `snakelens-mcp.exe --read-only`，参考 [Codex 配置](examples/codex.toml) |
 | Python | 在源码根目录运行 `python -m pip install .`，然后使用 `from snakelens import SEOClient` |
 
-## v2.0.0 源码版使用流程
+## v2.0.0 使用流程
 
 | 目标 | 操作与结果 |
 | --- | --- |

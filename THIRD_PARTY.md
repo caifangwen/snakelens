@@ -17,7 +17,7 @@ adv_extract.py 取自 Elias Dabbas 的 advertools 0.18.0 spider.py 中 _extract_
 
 按需使用的语义模型分别来自 [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) 和 [paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2)，模型卡标注 Apache-2.0。固定的模型修订版本和 SHA-256 清单在 model_manager.py。用户选择安装时下载，不随源码和 ZIP 分发。
 
-## Windows v1.0.0 对应源码
+## Windows v1.0.0 与 v2.0.0 对应源码
 
 [下载 Qt 与 Qt for Python 6.12.1 对应源码](https://github.com/caifangwen/snakelens/releases/download/v1.0.0/Qt-6.12.1-source.zip) · [Qt 官方源文件](https://download.qt.io/archive/qt/6.12/6.12.1/submodules/) · [Qt for Python 官方源文件](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/)
 
