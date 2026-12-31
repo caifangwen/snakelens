@@ -19,6 +19,8 @@
 - architecture list、linkissues list、topicmap list 查看样本结构。权重按样本内去重的可跟随出链迭代计算，孤页需结合抓取范围核实。switches list 比较同查询、国家和设备下的领先页面。
 - schedule set --frequency weekly --at 09:00 --confirm 设置 Windows 计划。daily 每日，weekly 周一，monthly 每月一日。仅默认数据目录，使用已配置站点，登录状态下按设置时的程序路径和抓取范围运行。深度为 0 时按 2 处理。结果保留在项目和同目录的项目名.scheduled.json 中。schedule list 查看，schedule remove --confirm 删除。移动程序前先删除计划。
 ## 分析和复检
+- history changes 比较每个 URL 最近两次采集，列出首次采集、抓取失败或恢复、索引指令、HTTP、最终地址、Canonical、Title、H1 和正文词数减半。各页时间可能不同，未抓到不代表已删除。
+- gsc opportunities 按 URL 与查询汇总当前资源全部记录，未指定资源时使用导入表。曝光至少 100 且排名 4–15 或 CTR 低于 2% 时列出建议。双信号优先，组内按曝光降序。导入前请避免重复或重叠的统计区间。
 - page context --url URL 汇总本地页面、评分、搜索表现、问题、机会、关键词、历史及入站内链。按数据类别区分，使用 --offset 翻页。
 - 优化机会按复核顺序排列。先核实禁止索引、空正文和缺标题，再看曝光至少 100 且排名 4–15 的机会，组内按曝光降序。缺失数据保留未知。
 - history compare 的当前规则.问题列出新增问题和已消失问题。
@@ -105,6 +107,7 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens gsc compare · 搜索表现
 - snakelens gsc sync · 搜索表现
 - snakelens gsc inspect · 搜索表现
+- snakelens gsc opportunities · 搜索表现
 - snakelens inspections list · Google索引
 - snakelens searchdata list · 搜索接口数据
 - snakelens queries list · GSC
@@ -119,6 +122,7 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens history list · 历史记录
 - snakelens history compare · 历史记录
 - snakelens history drops · 历史记录
+- snakelens history changes · 历史记录
 - snakelens report export · 概览
 - snakelens jobs list · jobs
 - snakelens jobs status · jobs

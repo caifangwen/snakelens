@@ -50,6 +50,8 @@
 - analyze_topic_clusters → clusters list
 - analyze_competitors → competitors analyze
 - analyze_serp → serpstats list
+- get_snapshot_changes → history changes
+- find_search_opportunities → gsc opportunities
 - compare_pages → history compare
 - audit_technical_seo → technical audit
 - analyze_internal_links → links list
