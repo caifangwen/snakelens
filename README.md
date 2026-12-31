@@ -36,6 +36,21 @@
 | [MCP](MCP_TOOLS.md) | `snakelens-mcp.exe --read-only`，参考 [Codex 配置](examples/codex.toml) |
 | Python | 在源码根目录运行 `python -m pip install .`，然后使用 `from snakelens import SEOClient` |
 
+## 审计工作台
+
+在「关键词 → 关键词类型与模板」设置类别的颜色、权重与目标区域。逐条规划优先于类型默认值。导航、页头、页脚、侧栏和面包屑默认只保留证据。
+
+```json
+{
+  "关键词类型": {"材料": {"颜色": "#126A61", "权重": 2, "目标区域": "规格,正文"}},
+  "纳入模板": []
+}
+```
+
+点击「页面关键词」中的词条查看区域和原文。目标区域精确、变体、人工确认语义分别得 100、80、60 分。仅其他有效区域出现最高 30 分，仅模板命中或页面错配得 0 分。四项命中率独立统计，一条规划只贡献一次加权得分。抓取失败和不适用项排除，语义检测缺少样本时留空。评分依据中的可提升分值是该项达到满分的理论上限。
+
+源码按职责放在 `snakelens/` 的 core、storage、audit、keywords、reporting、integrations、interfaces 和 ui 子包。验证脚本放在 tests，构建辅助工具放在 scripts。根目录保留桌面、CLI 和 MCP 启动入口。
+
 ## 从源码运行
 
 在 Windows x64 上安装 Python 3.13，打开 PowerShell 并进入仓库目录。
@@ -120,7 +135,7 @@ python -m venv env
 ## 数据与开发
 已有安装自动沿用旧项目目录。新安装默认 %LOCALAPPDATA%\SnakeLens，每项目一个 .db，jobs.sqlite 保存后台任务。SEO_HOME 环境变量可改目录，所有入口需保持一致。请用菜单备份至新 .db，恢复时选可信副本和新项目名。数据库和报告含明文网页内容，不要公开上传。更新时只替换程序目录。
 
-源码使用 64 位 Python 3.13 和 Windows。全新环境在项目根目录运行 build.bat，创建 env、安装锁定依赖、运行测试、构建桌面、CLI 和 MCP 入口、执行 MCP 及 GUI 冒烟测试并打包。打包工具 -y 重建 dist 下的同名产物。CI 手动触发 .github/workflows/windows.yml。real.db 是自动化测试使用的公开网页快照，须随源码保留，运行版不导入示例。结构和依赖见设计.md、snakelens/schema.sql、requirements.lock、SnakeLens.spec。开发命令 env\Scripts\python main.py、env\Scripts\python -m unittest -v、env\Scripts\python test_agent.py、env\Scripts\python verify_jobs.py。
+源码使用 64 位 Python 3.13 和 Windows。全新环境在项目根目录运行 build.bat，创建 env、安装锁定依赖、运行测试、构建桌面、CLI 和 MCP 入口、执行 MCP 及 GUI 冒烟测试并打包。打包工具 -y 重建 dist 下的同名产物。CI 手动触发 .github/workflows/windows.yml。real.db 是自动化测试使用的公开网页快照，须随源码保留，运行版不导入示例。结构和依赖见设计.md、snakelens/schema.sql、requirements.lock、SnakeLens.spec。开发命令 env\Scripts\python main.py、env\Scripts\python -m unittest -v、env\Scripts\python -m tests.test_agent、env\Scripts\python -m tests.verify_jobs。
 
 ## 独立网站与页面审计
 

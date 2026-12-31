@@ -1,0 +1,150 @@
+import tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+from snakelens.core import service
+from snakelens.reporting import reports
+from snakelens.audit.crawl import extract, DEFAULT
+from snakelens.core.models import Input
+from snakelens.storage.store import DB
+
+home = "https://example.com/"
+a = home + "a"
+b = home + "b"
+
+
+class Audits(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = patch.object(service, "root", Path(tmp.name))
+        root.start()
+        self.addCleanup(root.stop)
+        self.db = DB(service.path("default"))
+
+    def save(self, u, content):
+        raw = (
+            "<html><body><nav><h1>navtest</h1></nav><main><h1 hidden>secret</h1>"
+            + content
+            + "</main></body></html>"
+        )
+        self.db.save(
+            u,
+            raw,
+            "",
+            dict(
+                URL=u, 最终地址=u, HTTP=200, XRobots="", **extract(u, raw, DEFAULT, {})
+            ),
+        )
+
+    def call(self, cmd, **kwargs):
+        result = service.execute(cmd, Input(**kwargs))
+        self.assertFalse(result.errors, result.errors)
+        return result.data
+
+    def test_links(self):
+        self.save(home, '<h1>Start</h1><a href="/a">Water pumps</a>')
+        self.save(a, '<a rel="nofollow" href="/b"></a>')
+        self.save(b, "<p>Comparison</p>")
+        self.save(home + "c", "<p>Isolated</p>")
+        self.db.put("关键词映射", [dict(URL=a, 关键词="water pumps")])
+        report = reports.build(self.db, True)
+        pages = {x["URL"]: x for x in report["网站架构"]}
+        self.assertEqual(pages[b]["最短深度"], 2)
+        self.assertTrue(pages[home + "c"]["样本孤页"])
+        self.assertGreater(pages[a]["站内权重百分比"], pages[b]["站内权重百分比"])
+        self.assertTrue(any(x["问题"] == "缺少锚文本" for x in report["内链问题"]))
+        self.assertTrue(
+            any(x.get("目标词命中") == ["water pumps"] for x in report["链接"])
+        )
+        self.assertEqual(
+            [x["内容"] for x in report["内容区域"] if x["区域"] == "H1"], ["Start"]
+        )
+
+    def test_switches(self):
+        self.db.put(
+            "GSC",
+            [
+                dict(
+                    URL=u,
+                    关键词="pump",
+                    国家="US",
+                    设备="desktop",
+                    曝光=50,
+                    点击=1,
+                    排名=p,
+                    日期=f"2026-01-0{i}",
+                )
+                for i in (1, 2, 3)
+                for u, p in [(a, i % 2 + 1), (b, 2 - i % 2)]
+            ],
+        )
+        self.assertEqual(len(self.call("switches list")), 2)
+        risk = self.call("cannibalization analyze")[0]
+        self.assertEqual(risk["页面及正文次数"], {a: None, b: None})
+        self.assertEqual(risk["排名切换次数"], 2)
+        row = self.call("candidates list")[0]
+        self.call("mapping adopt", row_ids=[row["映射ID"]])
+        item = self.call("mapping list")[0]
+        key = item["映射ID"]
+        self.call(
+            "mapping copy", row_ids=[key], destination=b if item["URL"] == a else a
+        )
+        self.call("mapping edit", row_ids=[key], changes={"类别": "核心"})
+        self.assertTrue(
+            service.execute(
+                "mapping move", Input(row_ids=[key], destination=home)
+            ).errors
+        )
+        self.assertEqual(len(self.call("mapping list")), 2)
+
+    def test_review(self):
+        self.save(a, "<p>industrial water pumps for sale</p>")
+        self.db.put(
+            "关键词映射", [dict(URL=a, 关键词="industrial woter pumps", 模式="模糊")]
+        )
+        row = self.call("keywords analyze")[0]
+        self.assertEqual(row["状态"], "待人工确认")
+        self.call("reviews decide", row_ids=[row["复核ID"]], decision="确认")
+        self.assertEqual(self.call("keywords analyze")[0]["状态"], "人工确认覆盖")
+        self.save(a, "<p>industrial water pumps for sale today</p>")
+        self.assertEqual(self.call("keywords analyze")[0]["状态"], "待人工确认")
+
+    def test_real_competitor_snapshot(self):
+        DB("real.db").backup(self.db.path)
+        other = "https://www.python.org/"
+        self.db.put("竞品", [dict(本站=home, URL=other)])
+        result = reports.build(self.db, True)
+        comparison = result["竞品对比"][0]
+        self.assertIn("Python", comparison["竞品Title"])
+        self.assertGreater(comparison["竞品词数"], comparison["本站词数"])
+        self.assertTrue(comparison["候选缺口"])
+        self.assertNotIn(other, {x["URL"] for x in result["网站架构"]})
+        self.assertTrue(any(x["来源"] == "竞品" for x in result["候选关键词"]))
+        self.assertEqual(DB(self.db.path).get("竞品")[0]["URL"], other)
+
+    def test_competing_content(self):
+        for u in [a, b]:
+            self.save(u, "<h1>Water pump</h1><p>pump pump</p>")
+        self.db.put(
+            "关键词映射", [dict(URL=u, 关键词="pump", 类别="核心") for u in (a, b)]
+        )
+        result = self.call("cannibalization analyze", url=b)[0]
+        self.assertEqual(result["页面及正文次数"], {a: 3, b: 3})
+        self.assertTrue(result["相似证据"])
+        self.assertEqual(result["分类"], "潜在内容竞争")
+        self.assertTrue(self.call("conflicts list", url=b))
+
+    def test_schedule(self):
+        import win32com.client
+        from snakelens.core import scheduler
+
+        api = win32com.client.Dispatch("Schedule.Service")
+        api.Connect()
+        for f in ("daily", "weekly", "monthly"):
+            task = api.NewTask(0)
+            scheduler.plan(task, self.db, Input(frequency=f), dict(DEFAULT, 站点=home))
+            self.assertIn("crawl website", task.XmlText)
+            self.assertIn(f, task.XmlText)
+            self.assertIn("--output ", task.XmlText)
+        self.assertEqual(self.call("schedule list"), [])
+        self.assertTrue(service.execute("schedule set", Input()).errors)

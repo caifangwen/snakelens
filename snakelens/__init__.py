@@ -1,4 +1,4 @@
-from service import execute, Input, Result
+from snakelens.core.service import execute, Input, Result
 
 
 class SEOClient:

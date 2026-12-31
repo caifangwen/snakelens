@@ -1,11 +1,4 @@
-import sys
-from cli import main
-
-
-def serve():
-    sys.argv[1:1] = ["mcp", "serve"]
-    main()
-
+from snakelens.interfaces.mcp_entry import serve
 
 if __name__ == "__main__":
     serve()

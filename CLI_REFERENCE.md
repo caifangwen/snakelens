@@ -65,6 +65,7 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens mapping move · 关键词映射
 - snakelens mapping edit · 关键词映射
 - snakelens mapping adopt · 关键词映射
+- snakelens mapping delete · 关键词映射
 - snakelens architecture list · 网站架构
 - snakelens linkissues list · 内链问题
 - snakelens topicmap list · 主题架构

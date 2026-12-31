@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "snakelens"
-version = "1.0.0"
+version = "1.1.0"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "LICENSE-advertools.txt", "LGPL-3.0.txt", "THIRD_PARTY.md"]
 description = "SnakeLens — Website Intelligence"
@@ -13,15 +13,17 @@ requires-python = ">=3.13"
 dynamic = ["dependencies"]
 
 [project.scripts]
-snakelens = "cli:main"
-snakelens-mcp = "mcp_entry:serve"
+snakelens = "snakelens.interfaces.cli:main"
+snakelens-mcp = "snakelens.interfaces.mcp_entry:serve"
 
 [tool.setuptools.dynamic]
 dependencies = {file = "requirements.txt"}
 
 [tool.setuptools.package-data]
-snakelens = ["schema.sql"]
+snakelens = ["schema.sql", "assets/*.svg"]
 
 [tool.setuptools]
-packages = ["snakelens"]
-py-modules = ['adv_extract', 'advice', 'agent_server', 'analysis', 'audit_archive', 'cli', 'comparisons', 'crawl', 'desktop_service', 'diagnostics', 'files', 'google_search', 'jobs', 'keyword_audit', 'mapping', 'mcp_entry', 'models', 'model_manager', 'optimization', 'page_layout', 'profiles', 'reports', 'scheduler', 'scoring', 'semantic', 'seo_workflow', 'service', 'site_graph', 'sites', 'store', 'topics', 'view_schema', 'website_seo_auditor']
+py-modules = ["website_seo_auditor"]
+
+[tool.setuptools.packages.find]
+include = ["snakelens*"]
