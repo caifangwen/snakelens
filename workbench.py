@@ -121,7 +121,7 @@ def sync(win, name):
                 if key == "核心审计":
                     order = GROUPS[0][1].split()
                     groups[key].sort(key=lambda x: order.index(x[0]))
-                    root.setForeground(0, QBrush(QColor("#db3149")))
+                    root.setForeground(0, QBrush(QColor("#C51F3A")))
                 for title, count in groups[key]:
                     it = QTreeWidgetItem(root, [title, format(count, ",")])
                     it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
@@ -137,7 +137,7 @@ def sync(win, name):
                         )
                         and count
                     ):
-                        it.setForeground(1, QBrush(QColor("#ef4654")))
+                        it.setForeground(1, QBrush(QColor("#C51F3A")))
                     win.tree_items[title] = it
                 root.setExpanded(key == "核心审计")
         if name in win.tree_items:
@@ -229,14 +229,14 @@ def paint(win):
         )
         if win.dark
         else (
-            "#edf0f3",
-            "#232934",
+            "#F4F5F7",
+            "#242932",
             "#ffffff",
             "#f7f9fb",
-            "#dce0e5",
+            "#D8DCE2",
             "#eef1f4",
-            "#fde3e6",
-            "#bc172e",
+            "#FCE8EC",
+            "#C51F3A",
         )
     )
     win.setStyleSheet(f"""
@@ -244,25 +244,27 @@ def paint(win):
     QMenuBar,QMenu,QStatusBar{{background:{panel}}}
     QMenuBar::item{{padding:4px 9px}} QMenu::item{{padding:5px 20px}}
     QMenuBar::item:selected,QMenu::item:selected{{background:{sel};color:{accent}}}
-    #crawlBar{{background:#262a31;border-top:2px solid #d52c40}}
+    #crawlBar{{background:#242932;border-top:2px solid #C51F3A}}
     #crawlBar QLabel{{background:transparent;color:white;font-weight:700;font-size:13px}}
     #crawlBar QPushButton{{background:#383d46;border:1px solid #525761;color:#fff;padding:4px 11px;border-radius:3px}}
     #crawlBar QPushButton:hover{{background:#505762}}
-    #crawlBar QPushButton#start{{background:#cf2337;border-color:#cf2337;font-weight:bold}}
-    #crawlBar QPushButton#start:hover{{background:#e23045}}
+    #crawlBar QPushButton#start{{background:#C51F3A;border-color:#C51F3A;font-weight:bold}}
+    #crawlBar QLabel#wordmark{{font-size:18px;font-weight:700}}
+    #crawlBar QPushButton#start:pressed,#crawlBar QPushButton#start:hover{{background:#A3182E}}
     #crawlBar QPushButton:disabled{{color:#9298a3;background:#333740;border-color:#424751}}
     QLineEdit,QComboBox,QPlainTextEdit,QTableView,QTreeView,QListView{{background:{panel};border:1px solid {border};selection-background-color:{sel};selection-color:{fg};alternate-background-color:{alt};gridline-color:{border}}}
     QLineEdit,QComboBox{{padding:3px 6px;border-radius:2px}}
     QLineEdit:focus,QComboBox:focus{{border-color:{accent}}}
     QHeaderView::section{{background:{head};color:{fg};border:none;border-right:1px solid {border};border-bottom:1px solid {border};padding:1px 4px;font-weight:600}}
-    QTreeView::item{{height:23px;padding:0 4px}}
+    QTreeView::item{{height:25px;padding:0 5px;border-left:3px solid transparent}}
+    QTreeView::item:selected{{border-left:3px solid #C51F3A;font-weight:600}}
     QTreeView::item:has-children{{background:{head}}}
     QTreeView::item:selected,QTreeView::item:hover{{background:{sel};color:{accent}}}
     QTableView::item{{padding:0 3px}} QTableView::item:selected{{background:{sel};color:{fg}}}
     QTableView::item:focus{{border:1px solid {accent}}}
     QTabWidget::pane{{border:0}}
     QTabBar::tab{{background:{head};color:{fg};border-top:2px solid transparent;border-right:1px solid {border};padding:5px 11px}}
-    QTabBar::tab:selected{{background:{panel};border-top:2px solid #d5233a;color:{accent};font-weight:bold}}
+    QTabBar::tab:selected{{background:{sel};border-top:2px solid #C51F3A;color:{accent};font-weight:bold}}
     QTabBar::tab:hover{{background:{sel}}}
     QScrollBar:horizontal{{height:12px;background:{head};margin:0}}
     QScrollBar:vertical{{width:12px;background:{head};margin:0}}
@@ -272,6 +274,7 @@ def paint(win):
     QScrollBar::add-line,QScrollBar::sub-line{{height:0;width:0}}
     QSplitter::handle{{background:{border}}}
     QLabel#heading{{font-weight:600;padding:0 5px}}
+    QPushButton:focus{{border:1px solid {accent}}}
     QStatusBar{{border-top:1px solid {border}}}
-    QProgressBar{{border:0;background:{border}}} QProgressBar::chunk{{background:#d5233a}}
+    QProgressBar{{border:0;background:{border}}} QProgressBar::chunk{{background:#C51F3A}}
     """)

@@ -4,11 +4,12 @@ from pathlib import Path
 from datetime import datetime, timedelta
 import hashlib, sys, subprocess, os
 from crawl import clean
+from store import default_root
 
 
 def task_name(path):
     return (
-        "WebsiteSEOAuditor-"
+        ("WebsiteSEOAuditor-" if path.parent.name == "WebsiteSEOAuditor" else "SnakeLens-")
         + hashlib.sha256(str(path.resolve()).casefold().encode()).hexdigest()[:24]
     )
 
@@ -43,11 +44,11 @@ def plan(task, db, q, c):
     exe = Path(sys.executable)
     args = []
     if getattr(sys, "frozen", False):
-        exe = exe.with_name("seo.exe")
+        exe = exe.with_name("snakelens-cli.exe")
     else:
         args.append(str(Path(__file__).resolve().with_name("cli.py")))
     if not exe.is_file():
-        raise ValueError("未找到 seo.exe")
+        raise ValueError("未找到 snakelens-cli.exe")
     args += [
         "crawl",
         "website",
@@ -74,7 +75,7 @@ def plan(task, db, q, c):
     action.Arguments = subprocess.list2cmdline(args)
     action.WorkingDirectory = str(exe.parent)
     task.RegistrationInfo.Description = (
-        "Website SEO Auditor / "
+        "SnakeLens / "
         + q.project
         + " / "
         + q.frequency
@@ -97,7 +98,7 @@ def manage(action, db, q, c):
     if (
         action == "set"
         and db.path.resolve().parent
-        != (Path(os.environ["LOCALAPPDATA"]) / "WebsiteSEOAuditor").resolve()
+        != default_root.resolve()
     ):
         raise ValueError("计划任务仅支持默认项目目录")
     # pywin32 initializes the main thread when pythoncom is imported.

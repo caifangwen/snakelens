@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snakelens"
+version = "1.0.0"
+description = "SnakeLens — Website Intelligence"
+authors = [{name = "Frida"}]
+requires-python = ">=3.13"
+dynamic = ["dependencies"]
+
+[project.scripts]
+snakelens = "cli:main"
+snakelens-mcp = "mcp_entry:serve"
+
+[tool.setuptools.dynamic]
+dependencies = {file = "requirements.txt"}
+
+[tool.setuptools.package-data]
+snakelens = ["schema.sql"]
+
+[tool.setuptools]
+packages = ["snakelens"]
+py-modules = ['adv_extract', 'advice', 'agent_server', 'analysis', 'audit_archive', 'cli', 'comparisons', 'crawl', 'desktop_service', 'diagnostics', 'files', 'google_search', 'jobs', 'keyword_audit', 'mapping', 'mcp_entry', 'models', 'model_manager', 'optimization', 'page_layout', 'profiles', 'reports', 'scheduler', 'scoring', 'semantic', 'seo_workflow', 'service', 'site_graph', 'sites', 'store', 'topics', 'view_schema', 'website_seo_auditor']

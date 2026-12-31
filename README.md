@@ -1,5 +1,34 @@
-# Website SEO Auditor · Windows x64
-当前实现范围和测试环境见 TEST_REPORT.md。运行版在 dist/WebsiteSEOAuditor，分发时只需一个 ZIP。完整解压到可写目录后双击 WebsiteSEOAuditor.exe，保留同级 _internal。命令行示例见 EXAMPLES.md。离线使用已抓取数据不需要 API Key。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/dark.svg">
+    <img src="assets/logo.svg" width="280" alt="SnakeLens — Website Intelligence">
+  </picture>
+</p>
+
+<h1 align="center">SnakeLens — Website Intelligence</h1>
+<p align="center"><strong>See Deeper. Rank Smarter.</strong><br>看得更深，优化更智能。</p>
+<p align="center">Windows x64 · Python 3.13 · 作者 Frida</p>
+
+输入网址，抓取页面并检查标题、正文、内链与关键词覆盖。点击问题行查看原文证据，修复后用历史快照对比变化。数据保存在本机。
+
+## 快速开始
+
+完整解压 Windows 包，打开 `SnakeLens.exe`。新建项目，输入完整网址，点击「开始抓取」。首次默认只抓取输入页。要检查整站，在「项目 → 抓取与评分配置」设置深度和页面上限。
+
+| 入口 | 用法 |
+| --- | --- |
+| 桌面应用 | `SnakeLens.exe`，选中页面查看证据并导出报告 |
+| [命令行](CLI_REFERENCE.md) | 将解压目录中的 `bin` 加入 PATH，在新终端运行 `snakelens project list` |
+| [MCP](MCP_TOOLS.md) | `snakelens-mcp.exe --read-only`，参考 [Codex 配置](examples/codex.toml) |
+| Python | 在源码根目录运行 `python -m pip install .`，然后使用 `from snakelens import SEOClient` |
+
+[审计示例](EXAMPLES.md) · [工作流](WORKFLOWS.md) · [数据结构](API_SCHEMA.json)
+
+![SnakeLens 桌面工作台](assets/workbench.png)
+
+## 安装与版本
+
+当前实现范围和测试环境见 TEST_REPORT.md。运行版在 dist/SnakeLens，分发时只需一个 ZIP。完整解压到可写目录后双击 SnakeLens.exe，保留同级 _internal。命令行示例见 EXAMPLES.md。离线使用已抓取数据不需要 API Key。
 
 ## 页面布局
 - 左侧按页面类型查看网址数量，点击切换「页面布局」。中间每个 URL 一行，选中后在下方查看「页面关键词」的每个词、所在区域和证据，或打开「评分依据」看分项、权重和计入总分。右侧「页面工作台 → 类型规则」展示参考词量和类型模板。参考词量仅供规划，未填满不扣分。
@@ -19,7 +48,7 @@
 - 实测类型反映抓取时的规则判断，可能需要人工复核。后续手工分类仅影响常规分析，不改写历史实测结果。
 
 ## 查看已归档的实测工程
-含关键词实测档案的 .db 文件可用「项目 → 恢复为新项目」导入。已经保存在项目目录时，在左上角直接选择项目。也可以用 WebsiteSEOAuditor.exe --project "项目名称" 选择已有工程。请仅从可信来源恢复本地数据库。
+含关键词实测档案的 .db 文件可用「项目 → 恢复为新项目」导入。已经保存在项目目录时，在左上角直接选择项目。也可以用 SnakeLens.exe --project "项目名称" 选择已有工程。请仅从可信来源恢复本地数据库。
 - 「实测概览」按核心规划、全部规划和 P0 对比各站点的可测数和命中率。点击覆盖率图表筛选域名及词类。未测页不进入覆盖率分母。主词和次词分别按网址与词的组合统计。
 - 「实测页面」查看目标页及次词缺口。「核心主词缺口」排除已识别的标点与词形变体，「核心次词缺口」保留全部未精确命中的次词。选中行看明细，按域名、优先级、类别及搜索框组合筛选。当前筛选可导出 CSV。
 - 「实测页面原文」为当时提取的文本区域，不含完整 HTML。档案保留当时的判断。后续修改映射或重新抓取会生成单独的常规分析，未重新抓取的页面没有新的判断。实测视图随工程备份保留。
@@ -52,7 +81,7 @@
 
 「每百万Token价格」可填写 [输入单价, 输出单价]，参考费用按用户指定单价估算，币种和单价由使用者确认。未配置价格或缺少用量时留空。相同请求复用缓存。AI 建议不会自动修改或发布网页。
 
-## 本轮新增功能
+## 搜索表现与定期复检
 - 首次启动会将 SQLite 库迁移到版本 2，增加分析缓存表。请先用旧版备份，升级后旧版不再打开新版数据库。抓取配置将「增量」设为 true 后，符合条件的静态站点可按 ETag 或 Last-Modified 验证。响应状态 304 表示服务器确认未修改，沿用上次成功正文。更改分类、提取、手工覆盖、映射或匹配阈值会重新计算。语义推理结果不写入此缓存。
 - 评分明细列出每项权重、证据、分值、规则与建议。权重文件覆盖多种页面类型。未知、搜索、筛选、分页及购物车等无默认模板的页面不打总分。主题分析取每页最多 128 个 TF-IDF 特征，每个词最多比较最近 150 个候选页面。默认主题阈值 0.35，可在配置修改。近似正文候选需同时通过主题阈值和 0.88 相似度门槛。手工主题优先。此方法不保证找全所有相似页面。
 - 选中问题后通过操作菜单转为任务，在优化任务中选择多行批量设置状态。完成网站修改并重新抓取后，选中任务复检。成功复检保存原始及新证据；需人工判断的问题不会自动标为已验证。后台任务菜单管理 CLI 和 MCP 独立任务，顶栏暂停及停止控制当前桌面端抓取。
@@ -61,9 +90,9 @@
 - 调用与授权说明参见 [Search Analytics](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)、[URL Inspection](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect) 与 [Google OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)。
 
 ## 数据与开发
-默认 %LOCALAPPDATA%\WebsiteSEOAuditor，每项目一个 .db，jobs.sqlite 保存后台任务。SEO_HOME 环境变量可改目录，所有入口需保持一致。请用菜单备份至新 .db，恢复时选可信副本和新项目名。数据库和报告含明文网页内容，不要公开上传。更新时只替换程序目录。
+已有安装自动沿用旧项目目录。新安装默认 %LOCALAPPDATA%\SnakeLens，每项目一个 .db，jobs.sqlite 保存后台任务。SEO_HOME 环境变量可改目录，所有入口需保持一致。请用菜单备份至新 .db，恢复时选可信副本和新项目名。数据库和报告含明文网页内容，不要公开上传。更新时只替换程序目录。
 
-源码使用 64 位 Python 3.13 和 Windows。全新环境在项目根目录运行 build.bat，创建 env、安装锁定依赖、运行测试、构建两入口、执行 MCP 及 GUI 冒烟测试并打包。打包工具 -y 重建 dist 下的同名产物。CI 手动触发 .github/workflows/windows.yml。real.db 是自动化测试使用的公开网页快照，须随源码保留，运行版不导入示例。结构和依赖见设计.md、schema.sql、requirements.lock、WebsiteSEOAuditor.spec。开发命令 env\Scripts\python main.py、env\Scripts\python -m unittest -v、env\Scripts\python test_agent.py、env\Scripts\python verify_jobs.py。
+源码使用 64 位 Python 3.13 和 Windows。全新环境在项目根目录运行 build.bat，创建 env、安装锁定依赖、运行测试、构建桌面、CLI 和 MCP 入口、执行 MCP 及 GUI 冒烟测试并打包。打包工具 -y 重建 dist 下的同名产物。CI 手动触发 .github/workflows/windows.yml。real.db 是自动化测试使用的公开网页快照，须随源码保留，运行版不导入示例。结构和依赖见设计.md、snakelens/schema.sql、requirements.lock、SnakeLens.spec。开发命令 env\Scripts\python main.py、env\Scripts\python -m unittest -v、env\Scripts\python test_agent.py、env\Scripts\python verify_jobs.py。
 
 ## 独立网站与页面审计
 

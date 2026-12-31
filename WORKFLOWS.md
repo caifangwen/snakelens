@@ -2,10 +2,10 @@
 在可写工作目录运行。运行包的 examples/workflow.yaml 访问 example.com 并在当前目录导出 audit.xlsx。examples/conditional.yaml 只读取本地项目并按条件分析，默认生成 checked.xlsx。
 
 ```powershell
-.\seo.exe workflow run --file examples/conditional.yaml --dry-run
-.\seo.exe workflow run --file examples/conditional.yaml --async
-.\seo.exe jobs list --project default
-.\seo.exe workflow run --file examples/conditional.yaml --resume
+.\snakelens-cli.exe workflow run --file examples/conditional.yaml --dry-run
+.\snakelens-cli.exe workflow run --file examples/conditional.yaml --async
+.\snakelens-cli.exe jobs list --project default
+.\snakelens-cli.exe workflow run --file examples/conditional.yaml --resume
 ```
 
 ## 执行约定

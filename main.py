@@ -73,7 +73,7 @@ class Grid(QAbstractTableModel):
                 "未覆盖",
                 "跳转到其他页",
             ):
-                return QColor("#fb7988" if getattr(self, "dark", False) else "#bf2237")
+                return QColor("#fb7988" if getattr(self, "dark", False) else "#C51F3A")
             if value in ("标题与正文命中", "已测", "完成", "精确覆盖"):
                 return QColor("#5bd3b5" if getattr(self, "dark", False) else "#05745f")
         if i.isValid() and role == Qt.ToolTipRole:
@@ -114,7 +114,9 @@ class ProjectFilter(QSortFilterProxyModel):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Website SEO Auditor")
+        self.setWindowTitle("SnakeLens — Website Intelligence")
+        icon = QIcon(os.path.join(os.path.dirname(__file__), "assets", "mark.svg"))
+        self.setWindowIcon(icon)
         self.resize(1380, 860)
         self.data = {}
         self.worker = None
@@ -129,9 +131,16 @@ class Window(QMainWindow):
         toolbar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout.addWidget(toolbar)
         bar = QHBoxLayout(toolbar)
-        bar.setContentsMargins(8, 6, 8, 6)
+        bar.setContentsMargins(12, 9, 12, 9)
         bar.setSpacing(5)
-        bar.addWidget(QLabel("SEO  /  AUDITOR  "))
+        logo = QLabel()
+        logo.setPixmap(icon.pixmap(30, 30))
+        logo.setToolTip("SnakeLens · See Deeper. Rank Smarter. · Frida")
+        bar.addWidget(logo)
+        wordmark = QLabel('Snake<span style="color:#FF8296">Lens</span>')
+        wordmark.setObjectName("wordmark")
+        bar.addWidget(wordmark)
+        bar.addSpacing(8)
         self.buttons = {}
         self.project = QComboBox()
         self.project.addItems(sorted(set(projects() + ["default"])))
@@ -685,9 +694,14 @@ class Window(QMainWindow):
             widget.blockSignals(False)
         self.proxy.setSourceModel(self.grid)
         self.heading.setText(name + "   ·   " + str(len(self.grid.rows)) + " 条")
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
         if self.grid.keys:
             for j, k in enumerate(self.grid.keys):
                 self.table.setColumnWidth(j, workbench.width(k))
+            if name == "概览" and len(self.grid.keys) == 2:
+                self.table.setColumnWidth(0, 240)
+                header.setSectionResizeMode(1, QHeaderView.Stretch)
             if name == "实测页面类型":
                 self.heading.setText("实测页面类型 · 仅统计可测页面 · 双击查看明细")
             if name == "实测概览":

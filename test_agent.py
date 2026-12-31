@@ -15,7 +15,7 @@ def call(*args, code=0):
 async def test():
     with tempfile.TemporaryDirectory(prefix="审计 测试") as d:
         os.environ["SEO_HOME"] = d
-        from website_seo_auditor import SEOClient
+        from snakelens import SEOClient
         from service import DB, path
 
         DB("real.db").backup(path("default"))

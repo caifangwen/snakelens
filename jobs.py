@@ -76,7 +76,7 @@ def launch(cmd, q):
         None,
     )
     exe = (
-        [str(Path(sys.executable).with_name("seo.exe"))]
+        [str(Path(sys.executable).with_name("snakelens-cli.exe"))]
         if getattr(sys, "frozen", False)
         else [sys.executable, str(Path(__file__).with_name("cli.py"))]
     )

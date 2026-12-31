@@ -18,11 +18,11 @@
 |27、55|advice.py、service.py，授权目标检查、证据、缓存、费用估算|受控响应，不代表真实厂商兼容或账单|
 |28、29|optimization.py、comparisons.py、scheduler.py，任务、版本对比、复检、Windows 计划|test_continuation、test_audits，未在用户系统注册或等待触发|
 |31、32、33|main.py、dashboard.py、files.py，图表下钻、表格筛选、综合导出|verify_jobs、verify_layout、verify_release，英文 UI 和多标签未完成|
-|36、40、56、60|WebsiteSEOAuditor.spec、build.bat、release.py、.github/workflows、模板、examples|本机 Windows 构建，未在无 Python 裸机及云端 CI 验证|
+|36、40、56、60|SnakeLens.spec、build.bat、release.py、.github/workflows、模板、examples|本机 Windows 构建，未在无 Python 裸机及云端 CI 验证|
 |37、54|crawl.py、files.py、service.py、jobs.py，网络限制、表格转义、项目锁和 SQLite|verify_jobs、verify_scale、test_agent，未进行完整恶意输入评估|
 |38、59|test_*.py、verify_*.py、TEST_REPORT.md|已执行的测试详见报告，未全部满足两份逐项验收清单|
 |41、42、53|service.py、models.py、API_SCHEMA.json，共享分析和响应模型|部分业务数据仍是字典，GUI 部分写入在 desktop_service.py|
 |43、44、45、46|cli.py、CLI_REFERENCE.md，JSON、分页、选列、退出码|test_agent、verify_release，尚未覆盖所有命令与退出码组合|
 |47、48、49、57、58|agent_server.py、AGENTS.md、MCP_TOOLS.md、EXAMPLES.md、examples|test_agent 官方 SDK stdio 实测，未逐个连接第三方桌面客户端|
 |50、51|jobs.py、seo_workflow.py，任务控制、条件、重试、依赖和检查点|verify_jobs、test_continuation，未提供重启后自动恢复|
-|52|website_seo_auditor.py 的 SEOClient.call 与常用方法|test_agent 比对同一快照，部分操作需使用通用 call|
+|52|snakelens.py 的 SEOClient.call 与常用方法|test_agent 比对同一快照，部分操作需使用通用 call|

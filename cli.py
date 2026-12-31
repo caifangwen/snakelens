@@ -9,7 +9,7 @@ from pathlib import Path
 app = typer.Typer(
     add_completion=False,
     pretty_exceptions_enable=False,
-    help="Website SEO Auditor · 本地审计。示例 seo audit page --url https://example.com --format json",
+    help="SnakeLens · 本地审计。示例 snakelens audit page --url https://example.com --format json",
 )
 GROUPS = dict(
     schedule="list set remove",
@@ -316,7 +316,7 @@ for group, names in GROUPS.items():
     for n in names.split():
         cmd = group + " " + n
         sub.command(
-            n, help="seo " + cmd + " --project default · 详见 CLI_REFERENCE.md"
+            n, help="snakelens " + cmd + " --project default · 详见 CLI_REFERENCE.md"
         )(factory(cmd))
 mcp_app = typer.Typer()
 app.add_typer(mcp_app, name="mcp")
@@ -348,7 +348,7 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "_worker":
         return jobs.worker(sys.argv[2])
     try:
-        code = app(standalone_mode=False)
+        code = app(prog_name="snakelens", standalone_mode=False)
         if isinstance(code, int):
             sys.exit(code)
     except Exception as e:

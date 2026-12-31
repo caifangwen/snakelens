@@ -1,11 +1,11 @@
 from pathlib import Path
 import tempfile,os,json,subprocess,shutil
-base=Path("dist/WebsiteSEOAuditor").resolve()
+base=Path("dist/SnakeLens").resolve()
 with tempfile.TemporaryDirectory(prefix="审计 验证 ") as d:
  os.environ['SEO_HOME']=str(Path(d)/'data')
  dest=Path(d)/'程序 目录'
  shutil.copytree(base,dest)
- exe=dest/'seo.exe'
+ exe=dest/'snakelens-cli.exe'
  os.environ['PATH']=str(Path(os.environ['SystemRoot'])/'System32')
  def run(args,code=0):
   p=subprocess.run([str(exe),*args],capture_output=True,timeout=120,cwd=d)
@@ -20,6 +20,6 @@ with tempfile.TemporaryDirectory(prefix="审计 验证 ") as d:
  report=Path(d)/'结果.xlsx'
  run(['report','export','--output',str(report)])
  assert report.stat().st_size>5000
- subprocess.run([str(dest/'WebsiteSEOAuditor.exe'),'--smoke'],env=dict(os.environ,QT_QPA_PLATFORM='offscreen'),check=True,timeout=60,cwd=d)
+ subprocess.run([str(dest/'SnakeLens.exe'),'--smoke'],env=dict(os.environ,QT_QPA_PLATFORM='offscreen'),check=True,timeout=60,cwd=d)
  print('Chinese path, clean PATH, private IP, model error, workbook and GUI OK')
 

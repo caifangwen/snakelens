@@ -1,3 +1,3 @@
-[mcp_servers.website_seo_auditor]
-command = 'D:\Tools\WebsiteSEOAuditor\seo.exe'
-args = ["mcp","serve","--transport","stdio","--read-only"]
+[mcp_servers.snakelens-mcp]
+command = 'D:\Tools\SnakeLens\snakelens-mcp.exe'
+args = ["--transport","stdio","--read-only"]

@@ -85,7 +85,7 @@ PROMPTS = dict(
 
 
 def server(read_only=False):
-    m = FastMCP("Website SEO Auditor")
+    m = FastMCP("snakelens-mcp")
 
     def factory(cmd):
         def get(

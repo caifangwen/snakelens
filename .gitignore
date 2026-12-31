@@ -25,3 +25,4 @@ client_secret*.json
 token*.json
 !/real.db
 ~$*
+*.egg-info/

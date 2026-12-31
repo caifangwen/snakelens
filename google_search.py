@@ -55,7 +55,7 @@ def authorize(project, client_file):
             port=0,
             timeout_seconds=180,
             authorization_prompt_message=None,
-            success_message="Authorization received. Return to Website SEO Auditor.",
+            success_message="Authorization received. Return to SnakeLens.",
             prompt="consent",
             access_type="offline",
         )

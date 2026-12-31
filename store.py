@@ -3,9 +3,12 @@ from pathlib import Path
 from datetime import datetime
 from contextlib import closing
 
-root = Path(
-    os.getenv("SEO_HOME") or Path(os.environ["LOCALAPPDATA"]) / "WebsiteSEOAuditor"
-)
+local = Path(os.environ["LOCALAPPDATA"])
+default_root = local / "SnakeLens"
+legacy = local / "WebsiteSEOAuditor"
+if legacy.is_dir() and not default_root.exists():
+    default_root = legacy
+root = Path(os.getenv("SEO_HOME") or default_root)
 root.mkdir(parents=True, exist_ok=True)
 
 
@@ -27,7 +30,7 @@ class DB:
             if version > 2:
                 raise ValueError("需要新版程序")
             c.execute("pragma journal_mode=WAL")
-            c.executescript(Path(__file__).with_name("schema.sql").read_text("utf8"))
+            c.executescript(Path(__file__).parent.joinpath("snakelens", "schema.sql").read_text("utf8"))
 
     def sql(self, s, *args):
         with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
