@@ -168,7 +168,7 @@ class Window(QMainWindow):
         logo.setPixmap(icon.pixmap(30, 30))
         logo.setToolTip("SnakeLens · See Deeper. Rank Smarter. · Frida")
         bar.addWidget(logo)
-        wordmark = QLabel('Snake<span style="color:#FF8296">Lens</span>')
+        wordmark = QLabel('Snake<span style="color:#C51F3A">Lens</span>')
         wordmark.setObjectName("wordmark")
         bar.addWidget(wordmark)
         bar.addSpacing(8)
@@ -209,6 +209,7 @@ class Window(QMainWindow):
                 "项目",
                 {
                     "新建": self.new,
+                    "工程同步": self.sync_center,
                     "备份 / 复制": self.backup,
                     "恢复为新项目": self.restore,
                     "抓取与评分配置": lambda: self.edit("项目配置"),
@@ -564,6 +565,10 @@ class Window(QMainWindow):
                 points.append(dict(时间=stamp,评分=row.get("当前规则.评分")))
             return ("评分趋势", points)
         self.start(load_scores)
+
+    def sync_center(self):
+        from snakelens.ui.sync_panel import SyncPanel
+        SyncPanel(self).exec()
 
     def archive_copy(self):
         keep, ok = QInputDialog.getInt(self, "精简副本", "每页保留最新版本数，原库不变", 3, 1, 10000)

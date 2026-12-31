@@ -1,0 +1,73 @@
+from PySide6.QtWidgets import (QDialog,QFormLayout,QLineEdit,QComboBox,QPushButton,
+    QFileDialog,QMessageBox,QLabel)
+from snakelens.core.service import DB,path,locked
+from snakelens.sync.store import Folder
+from snakelens.sync.engine import sync,state,history,LEVELS
+from snakelens.ui.desktop_service import desktop
+
+
+class SyncPanel(QDialog):
+    def __init__(self,w):
+        super().__init__(w)
+        self.w=w
+        self.project=w.project.currentText()
+        self.setWindowTitle("工程同步 · "+self.project)
+        self.resize(580,320)
+        form=QFormLayout(self)
+        info=state(DB(path(self.project)))
+        self.directory=QLineEdit()
+        choose=QPushButton("选择同步文件夹")
+        choose.clicked.connect(self.choose)
+        form.addRow(choose,self.directory)
+        self.pid=QLineEdit(info.get("project",""))
+        self.pid.setPlaceholderText("首次发布留空，接收时填写另一台电脑的工程 ID")
+        form.addRow("工程 ID",self.pid)
+        self.level=QComboBox()
+        self.level.addItems(LEVELS)
+        self.level.setCurrentText(info.get("level","标准"))
+        form.addRow("模式",self.level)
+        self.version=QComboBox()
+        self.version.addItem("同步最新版本","")
+        refresh=QPushButton("读取版本历史")
+        refresh.clicked.connect(self.versions)
+        form.addRow(refresh,self.version)
+        note=QLabel("只使用可信存储。轻量含规划与任务，标准增加搜索数据和最新提取内容，完整含原文与历史。恢复时请新建空白项目。")
+        note.setWordWrap(True)
+        form.addRow(note)
+        run=QPushButton("立即同步")
+        run.clicked.connect(self.run)
+        form.addRow(run)
+
+    def choose(self):
+        folder=QFileDialog.getExistingDirectory(self,"选择同步目录")
+        if folder:
+            self.directory.setText(folder)
+
+    def store(self):
+        return Folder(self.directory.text())
+
+    def versions(self):
+        try:
+            rows=history(self.store(),self.pid.text().strip())
+            self.version.clear()
+            self.version.addItem("同步最新版本","")
+            for key,row in sorted(rows.items(),key=lambda x:x[1]["time"],reverse=True):
+                self.version.addItem(row["time"]+" · "+row["level"],key)
+        except Exception as exc:
+            QMessageBox.warning(self,"读取失败",str(exc))
+
+    def run(self):
+        try:
+            target=self.store()
+        except Exception as exc:
+            QMessageBox.warning(self,"连接失败",str(exc))
+            return
+        name=self.project
+        args=(self.level.currentText(),self.pid.text().strip(),self.version.currentData())
+        def work(log,control):
+            with locked(name):
+                info=sync(DB(path(name)),target,*args)
+                log("已同步 · 工程 ID "+info["project"])
+            return desktop(name,log=log,control=control)
+        self.accept()
+        self.w.start(work)
