@@ -131,11 +131,32 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                 if not control():
                     break
                 suggest(db, c, item, key, report)
+        elif op=="启动审计":
+            urls,mode=arg
+            if mode!="本地快照":
+                if not urls:raise ValueError("无可审计 URL")
+                cfg=dict(c,增量=mode=="增量抓取")
+                if mode=="全站审计":cfg["深度"]=max(1,c["深度"])
+                else:cfg.update(上限=len(urls),深度=0,类型抓取={k:dict(v,深度=0) for k,v in c["类型抓取"].items()})
+                run(db,urls,cfg,log,control,progress=lambda v:log("@step "+json.dumps(v)))
         elif op in ("抓取", "续抓", "站点地图", "列表"):
             urls = [x["URL"] for x in read(arg)] if op == "列表" else arg
             run(db, urls, c, log, control, op == "站点地图")
-        data = build(db, True)
-        if op in ("抓取", "续抓", "站点地图", "列表"):
+        import time
+        last_update = 0
+        def update(value):
+            nonlocal last_update
+            if not control():
+                raise InterruptedError("已停止分析")
+            now = time.monotonic()
+            if now - last_update >= 0.25:
+                last_update = now
+                log("@step " + json.dumps(value))
+        try:
+            data = build(db, True, progress=update)
+        except InterruptedError:
+            return None
+        if op in ("抓取", "续抓", "站点地图", "列表") or (op=="启动审计" and arg[1]!="本地快照"):
             optimization.recheck(db, data)
         data["关键词库"] = [
             dict(
@@ -145,6 +166,8 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             )
             for x in data["关键词分布"]
         ]
+        data.setdefault("历史对比",[])
+        data.setdefault("语义分析",[])
         data["后台任务"] = jobs.query("list", Input(project=project))
         data["项目配置"] = [c]
         data["人工规则"] = [db.get("人工", {})]
@@ -173,4 +196,6 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
         if c.get("单站"):
             data["原实测明细"] = db.get("原实测明细")
             data["实测页面原文"] = db.get("实测页面原文")
+        from snakelens.ui.workspace import cache
+        if "页面布局" in data:cache(db.path, data["页面布局"])
         return {**archived, **data, "类型规则": templates(c)}

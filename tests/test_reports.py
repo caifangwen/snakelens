@@ -46,3 +46,22 @@ class Tests(unittest.TestCase):
             db.put("人工", {urls[0]: dict(类型="服务")})
             db.put("配置", dict(权重={"服务": [100, 0, 0, 0, 0, 0, 0, 0]}))
             self.assertEqual(build(db, True)["审计评分"][0]["评分"], 100)
+
+    def test_shared_terms(self):
+        with tempfile.TemporaryDirectory() as d:
+            db=DB(Path(d)/"shared.db")
+            urls=["https://a.com/product/"+str(i) for i in range(5)]
+            for u,body in zip(urls,["steel roof","steel","wood","steel roof"]):
+                raw=f"<main><h1>Garage</h1><p>{body}</p></main>"
+                db.save(u,raw,"",dict(URL=u,最终地址=u,XRobots="",**extract(u,raw,DEFAULT,{})))
+            db.put("关键词映射",[
+                dict(URL=u,关键词="Steel",角色="辅助",类别="材料",目标区域="正文")
+                for u in (urls[0],urls[1],urls[2],urls[4])
+            ]+[dict(URL=urls[0],关键词="roof",角色="辅助",类别="属性",目标区域="正文")])
+            r=build(db)
+            self.assertFalse(r["蚕食线索"])
+            self.assertFalse(r["映射检查"])
+            a=r["辅助词分布"][0]
+            self.assertEqual([a[k] for k in "规划页 已测页 待核实页 命中页 缺失页 规划外出现页 实际分布页 共现页".split()],[4,3,1,2,1,1,3,2])
+            self.assertEqual(a["命中率"],66.7)
+            self.assertEqual(r["关键词分布"][2]["状态"],"未覆盖")

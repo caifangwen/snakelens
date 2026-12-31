@@ -81,3 +81,6 @@
 - internal_linking_review → analyze_internal_links
 - gsc_opportunity_review → get_gsc_queries, get_seo_opportunities
 - seo_change_verification → compare_snapshots, audit_page
+## get_area_matrix
+
+只读查询。传入 project、url 或 page_type 限定范围，使用 limit、offset 分页。字段与 CLI 的 matrix list 共用，区域状态与证据位置用于追溯命中。

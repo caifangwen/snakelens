@@ -4,7 +4,7 @@ from statistics import mean
 from snakelens.audit.analysis import words, norm, extract
 from snakelens.audit.scoring import match, coverage, audit
 from snakelens.storage.store import json, now, dump
-from snakelens.audit.crawl import DEFAULT, clean
+from snakelens.audit.crawl import DEFAULT, clean, extraction_key
 from urllib.parse import urlsplit
 
 
@@ -93,10 +93,32 @@ def build(db, reparse=False, progress=lambda value: None):
         return {shared(k):v for k,v in pairs}
 
     for idx, (u, p) in enumerate(pages.items()):
-        if idx % 10 == 0:
+        if idx % 3 == 0:
             progress(dict(stage="页面分析", pages=idx, total_pages=len(pages)))
+        timeout = (p.get("HTTP") == 200 and "· 自动 ·" in p.get("抓取策略", "")
+                   and "Timeout" in p.get("错误", "") and p.get("版本"))
+        if timeout or (p.get("静态回退") and reparse):
+            from snakelens.audit.crawl import usable_static
+            signature = hashlib.sha256(dump(["fallback-3",p["版本"],p["最终地址"],
+                                             settings, manual.get(u)]).encode()).hexdigest()
+            if reparse and cached.get(u) == signature:
+                recovered = json.loads(db.sql("select payload from analysis_cache where url=?",u)[0][0],
+                                       object_pairs_hook=keyed)
+            else:
+                raw = db.sql("select raw from snapshots where id=?", p["版本"])[0][0]
+                recovered = extract(p["最终地址"],raw,c,manual.get(u,{})) if raw else None
+                if reparse and recovered:
+                    writes.append((u,signature,dump(recovered)))
+                    if len(writes)>=20:
+                        db.cache_write(writes)
+                        writes.clear()
+            if recovered and (not timeout or usable_static(recovered)):
+                p.update(recovered)
+                if timeout:
+                    p["静态回退"] = p.pop("错误")
+                    p["抓取策略"] += " · 从超时快照恢复静态内容"
         if "错误" not in p:
-            if p.get("档案提取"):
+            if p.get("档案提取") or p.get("静态回退"):
                 if manual.get(u, {}).get("类型"):
                     from snakelens.audit.analysis import intent
 
@@ -108,13 +130,28 @@ def build(db, reparse=False, progress=lambda value: None):
                         if k in ("类型", "意图") and v
                     }
                 )
+                # Imported snapshots contain empty placeholders from old selectors.
+                # Without a DOM those cannot prove absence.
+                from snakelens.audit.scoring import NEED
+                from snakelens.audit.profiles import relevant
+                kind = p["类型"]
+                required = c.get("必需", {}).get(kind, NEED.get(kind, "")).split()
+                areas = p["区域"]
+                uncertain = set(relevant(kind) + required + ["作者", "CTA", "案例"])
+                for zone in uncertain - {"Title", "Meta", "正文", "Schema", "URL", "ALT"}:
+                    if not areas.get(zone):
+                        areas.pop(zone, None)
+                p["待复核模块"] = [z for z in required if z not in areas]
+            elif reparse and p.get("提取签名") == extraction_key(c, manual.get(u, {})):
+                # The crawler already extracted this exact snapshot with these rules.
+                pass
             elif reparse:
                 plan = mapping[u]
                 reusable = not any(x.get("模式") == "语义" for x in plan)
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-11", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
+                            "extract-16", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,
@@ -180,6 +217,7 @@ def build(db, reparse=False, progress=lambda value: None):
             dict(
                 URL=u,
                 Title=p.get("区域", {}).get("Title"),
+                已采集区域=list(p.get("区域",{})),
                 **{
                     k: v
                     for k, v in p.items()
@@ -189,7 +227,7 @@ def build(db, reparse=False, progress=lambda value: None):
         )
     db.cache_write(writes)
     for idx, row in enumerate(rows):
-        if not reparse and idx % 25 == 0:
+        if idx % 25 == 0:
             progress(dict(stage="关键词检测", keywords=idx, total_keywords=len(rows)))
         r["关键词分布"].append(
             precomputed.get(id(row)) or match(row, valid.get(row["URL"]), c)
@@ -206,6 +244,7 @@ def build(db, reparse=False, progress=lambda value: None):
              for u,page in valid.items()}
     # Index only standalone ASCII tokens. Other scripts still use full matching.
     anchor = re.compile(r"[a-z0-9][a-z0-9_]*[a-z0-9]|[a-z0-9]")
+    from snakelens.keywords.distribution import placements, summary as term_summary, supporting
     wanted = {norm(x["关键词"]) for x in r["关键词分布"]
               if x["状态"] in ("未覆盖","待人工确认") and anchor.fullmatch(norm(x["关键词"]))}
     index = defaultdict(list)
@@ -221,7 +260,7 @@ def build(db, reparse=False, progress=lambda value: None):
             x["建议"] = (
                 "" if x["状态"] == "人工确认覆盖" else "人工拒绝候选，复核内容缺口"
             )
-        if x["状态"] == "未覆盖":
+        if x["状态"] == "未覆盖" and not supporting(x):
             expression = re.compile(pattern(x["关键词"]))
             others = []
             key = norm(x["关键词"])
@@ -273,6 +312,8 @@ def build(db, reparse=False, progress=lambda value: None):
                     冲突=actual != x["意图"] if actual else None,
                 )
             )
+    r["辅助词落点"] = placements(r["关键词分布"],pages,texts,rivals)
+    r["辅助词分布"] = term_summary(r["辅助词落点"])
     texts.clear()
     index.clear()
     for key in ["URL", "类别", "类型"]:
@@ -443,4 +484,6 @@ def build(db, reparse=False, progress=lambda value: None):
                     )
                 )
     r["优化机会"].sort(key=lambda x: float(x.get("曝光") or 0), reverse=True)
+    from snakelens.audit.matrix import project
+    r["区域矩阵"]=[project(x,pages.get(x.get("URL"),{})) for x in r["关键词分布"]]
     return {"概览": [dict(指标=k, 数值=v) for k, v in overview.items()], **r}

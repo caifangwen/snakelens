@@ -5,7 +5,7 @@ import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
 from snakelens.audit.analysis import extract
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from threading import Lock, BoundedSemaphore
 from collections import defaultdict
 from contextlib import nullcontext
@@ -225,6 +225,7 @@ class Client:
                 viewport={"width": 390 if c["移动"] else 1366, "height": 900},
             )
 
+            deadline = time.monotonic() + c["超时"]
             def route(r):
                 q = r.request
                 try:
@@ -238,6 +239,8 @@ class Client:
                             return r.fulfill(
                                 body=html, content_type="text/html; charset=utf-8"
                             )
+                        return r.abort()
+                    if time.monotonic() >= deadline:
                         return r.abort()
                     if q.resource_type not in ("script", "xhr", "fetch", "stylesheet"):
                         return r.abort()
@@ -260,11 +263,25 @@ class Client:
                 from playwright.sync_api import TimeoutError as RenderTimeout
 
                 try:
-                    page.wait_for_selector(selector, state="attached", timeout=2500)
+                    if selector in ("article p,.entry-content p", ".sku,.summary,.specs,[itemprop=price],.post_content p,.product-description") or "product-short-description" in selector or "#tab-description" in selector:
+                        page.locator(selector).filter(has_text=re.compile(r"\S")).first.wait_for(state="attached", timeout=2500)
+                    else:
+                        page.wait_for_selector(selector, state="attached", timeout=2500)
                 except RenderTimeout:
                     pass
             page.wait_for_timeout(c["等待毫秒"])
             return page.content()
+
+
+def extraction_key(config,manual):
+    payload = ["dom-1",config["分类"],config["区域"],manual]
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
+
+
+def usable_static(page):
+    areas = page["区域"]
+    return bool(areas.get("H1") and len(areas.get("正文", "")) >= 100 and
+                any(areas.get(k) for k in ("短描述", "长描述", "分类介绍", "卡片", "导言", "规格")))
 
 
 def run(db, urls, c, log, control, sitemap=False, progress=None):
@@ -281,6 +298,13 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
     width = c.get("并发", 1)
     if type(width) is not int or not 1 <= width <= 8:
         raise ValueError("并发数必须为 1 至 8 的整数")
+
+    phases = {}
+    phase_lock = Lock()
+
+    def phase(url, name):
+        with phase_lock:
+            phases[url] = name
 
     def fetch_one(row):
         url, d = row
@@ -313,6 +337,7 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
                     }
         try:
             t = time.monotonic()
+            phase(url, "下载")
             final, s, h, b = client.fetch(url, headers)
             data.update(响应状态=s, UA=c["UA"])
             if s == 304 and headers and final == url:
@@ -342,17 +367,40 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
             from bs4 import BeautifulSoup
 
             manual = db.get("人工", {}).get(url, {})
+            phase(url, "解析")
             initial = extract(final, raw, c, manual)
             kind = initial["类型"]
             rule = c.get("类型抓取", {}).get(kind, {})
             mode = rule.get("模式") or c["模式"]
             selector = rule.get("等待CSS") or c["等待CSS"] or wait_for(kind)
             data["抓取策略"] = kind + " · " + mode + " · " + selector
+            # A price or SKU alone can satisfy the default wait selector while
+            # description panels or cards are still pending hydration.
+            wait_content = False
+            static_ready = False
+            if mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"]):
+                from snakelens.audit.analysis import AREAS
+                important = {"产品": ("短描述", "长描述"), "产品分类": ("卡片",),
+                             "产品列表": ("卡片",), "博客": ("导言",)}.get(kind, ())
+                pending = [z for z in important if not initial["区域"].get(z)]
+                # Generic theme fetch() calls alone do not imply missing product copy.
+                explicit_loader = re.search(r"(?i)data-(?:ajax|load-url)|aria-busy=.true|innerHTML\s*=",raw)
+                static_ready = usable_static(initial) and (
+                    (kind == "博客" and bool(initial["区域"].get("导言")))
+                    or (kind == "产品" and bool(initial["区域"].get("规格"))
+                        and any(initial["区域"].get(z) for z in important))
+                )
+                if pending and (not static_ready or explicit_loader) and re.search(
+                    r"(?i)data-(?:lazy|ajax|load-url)|aria-busy=.true|__NEXT_DATA__|innerHTML\s*=|fetch\s*\(", raw
+                ):
+                    wait_content = True
+                    selector = wait_for(kind) if kind == "博客" else ",".join(AREAS[z] for z in pending)
+                    data["抓取策略"] += " · 等待动态内容"
             if (
                 mode == "动态"
                 or mode == "自动"
                 and (
-                    not BeautifulSoup(raw, "lxml").select_one(selector)
+                    wait_content or (not static_ready and not BeautifulSoup(raw, "lxml").select_one(selector))
                     or len(
                         re.sub(
                             "<[^>]+>", "", re.sub("(?is)<script.*?</script>", "", raw)
@@ -361,10 +409,20 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
                     < 100
                 )
             ):
-                with client.browsers:
-                    dom = client.render(final, raw, selector)
+                try:
+                    phase(url, "等待浏览器")
+                    with client.browsers:
+                        phase(url, "动态渲染")
+                        dom = client.render(final, raw, selector)
+                except Exception as exc:
+                    if mode != "自动" or type(exc).__name__ != "TimeoutError" or not usable_static(initial):
+                        raise
+                    data["静态回退"] = str(exc)[:180]
+                    data["抓取策略"] += " · 动态超时，使用静态内容"
+            phase(url, "解析")
             data["渲染"] = bool(dom)
             data.update(extract(final, dom, c, manual) if dom else initial)
+            data["提取签名"] = extraction_key(c,manual)
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
             if previous and previous.get("哈希"):
                 data["内容变化"] = data["哈希"] != previous["哈希"]
@@ -381,33 +439,65 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
             data["错误"] = str(exc)[:400]
         return url, raw, dom, data, children if "错误" not in data else []
 
+    from collections import Counter
+    from snakelens.core.resources import completed as count_page
+
     completed = 0
+    active = {}
+    pending = 0
+    errors = 0
+    previous = None
+    stopping = False
+
+    def notify():
+        nonlocal previous
+        if progress:
+            with phase_lock:
+                states = dict(Counter(phases.values()))
+            value = dict(stage="抓取", processed=completed, pending=pending,
+                         errors=errors, active=states)
+            if value != previous:
+                progress(value)
+                previous = value
+
     with ThreadPoolExecutor(max_workers=width, thread_name_prefix="crawler") as pool:
-        while completed < c["上限"] and control():
-            rows = db.sql(
-                "select url,depth from queue where state='等待' order by rowid limit ?",
-                min(width, c["上限"] - completed),
-            )
-            if not rows:
+        while completed < c["上限"]:
+            stopping = stopping or not control()
+            slots = min(width, c["上限"]-completed) - len(active)
+            if slots and not stopping:
+                counts = dict(db.sql("select state,count(*) from queue group by state"))
+                pending = min(counts.get("等待",0), c["上限"]-completed)
+                errors = counts.get("失败",0)
+                # Active URLs stay resumable in SQLite until their snapshots commit.
+                rows = db.sql("select url,depth from queue where state='等待' order by rowid limit ?",width)
+                running = set(active.values())
+                for row in rows:
+                    url = row[0]
+                    if url in running:
+                        continue
+                    if not slots:
+                        break
+                    phase(url, "准备")
+                    log(f"开始 {url}")
+                    active[pool.submit(fetch_one,row)] = url
+                    slots -= 1
+            notify()
+            if not active:
                 break
-            for i, (url, _) in enumerate(rows, completed + 1):
-                log(f"{i}  {url}")
-            for item in pool.map(fetch_one, rows):
+            done,_ = wait(active,timeout=0.3,return_when=FIRST_COMPLETED)
+            for future in done:
+                url = active.pop(future)
+                item = future.result()
                 if "错误" in item[3]:
                     log(item[3]["错误"])
+                    errors += 1
                 db.commit_page(*item)
-                from snakelens.core.resources import completed as count_page
+                with phase_lock:
+                    phases.pop(url,None)
                 count_page()
                 completed += 1
-                if progress:
-                    counts = dict(
-                        db.sql("select state,count(*) from queue group by state")
-                    )
-                    progress(
-                        dict(
-                            stage="抓取",
-                            processed=completed,
-                            pending=counts.get("等待", 0),
-                            errors=counts.get("失败", 0),
-                        )
-                    )
+                pending = max(0,pending-1)
+                if item[4]:
+                    pending = min(c["上限"]-completed,db.sql("select count(*) from queue where state='等待'")[0][0])
+                log(f"完成 {completed} · {url}" if "错误" not in item[3] else f"失败 · {url}")
+                notify()

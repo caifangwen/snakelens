@@ -60,6 +60,9 @@ TARGET = {
     "型号": "型号,规格,H1",
     "技术参数": "规格,型号,属性",
     "应用场景": "应用,案例",
+    "业务":"Hero,Title,H1,导航,CTA",
+    "主题":"Title,H1,分类介绍,H2",
+    "列表":"列表主体,列表,卡片,H1",
     "规格": "规格,型号",
     "问题": "FAQ,H2,H3",
     "应用": "应用",
@@ -74,7 +77,8 @@ PAGE_TARGETS = {
         "核心": "Title,H1,短描述,正文",
         "辅助": "短描述,长描述,规格,特点,应用,正文",
         "规格": "规格,型号,短描述",
-        "采购": "短描述,CTA,正文",
+        "采购": "短描述,CTA,采购信息,MOQ,交期,采购意图",
+        "材料":"材料,属性,规格",
     },
     "产品分类": {
         "核心": "Title,H1,分类介绍,选型",
@@ -248,6 +252,8 @@ def match(row, p, c):
         status = "仅模板命中"
     if targets and not any(z in a or z in ["H1", "H2", "H3", "H4", "H5", "H6"] for z in targets):
         return dict(r, 原因="目标区域未知")
+    if (p.get("档案提取") or p.get("静态回退")) and not found and any(z not in a for z in targets):
+        return dict(r,原因="历史快照未采集目标区域",目标区域=",".join(targets),**{count_label(z):v for z,v in counts.items()})
     if row.get("模式") == "模糊":
         r["模糊分"] = round(fuzz.partial_ratio(norm(k), body), 1)
         if not found and r["模糊分"] >= c["阈值"]:
@@ -418,10 +424,8 @@ def audit(p, rows, c):
     }
     problems = [x for x, y in checks.items() if y]
     required = c.get("必需", {}).get(k, NEED.get(k, "")).split()
-    if p.get("档案提取"):
-        from snakelens.audit.profiles import EXTRA
-
-        required = [z for z in required if z not in EXTRA or z in a]
+    if (p.get("档案提取") or p.get("静态回退")):
+        required = [z for z in required if z in a]
     missing = [x for x in required if not a.get(x)]
     weights = c["权重"].get(u, c["权重"].get(k, WEIGHTS.get(k)))
     primary = lambda x: (x.get("角色") or ALIASES.get(x["类别"], x["类别"])) == "核心"
@@ -432,13 +436,13 @@ def audit(p, rows, c):
         if x.get("意图") and p["意图"] and x["状态"] != "不适用"
     ]
     structure = STRUCTURE.get(k, ("正文", "H2"))
-    if p.get("档案提取"):
-        structure = [z for z in structure if z not in EXTRA or z in a]
+    if (p.get("档案提取") or p.get("静态回退")):
+        structure = [z for z in structure if z in a]
     values = [
         cov(True),
         cov(False),
         100 * sum(intents) / len(intents) if intents else None,
-        100 * (1 - len(missing) / len(required)) if required else None,
+        100 * (1 - len(missing) / len(required)) if required and not p.get("待复核模块") else None,
         (
             100 * sum(bool(a.get(z)) for z in structure) / len(structure)
             if structure
@@ -446,7 +450,7 @@ def audit(p, rows, c):
         ),
         100 * (1 - len(problems) / len(checks)),
         100 * any(x["内部"] and x["锚文本"] for x in p["链接"]),
-        100 * bool(a["作者"] or a["CTA"] or a["案例"]),
+        100 if any(a.get(z) for z in ("作者", "CTA", "案例")) else None if (p.get("档案提取") or p.get("静态回退")) else 0,
     ]
     result = dict(
         URL=u,
@@ -487,11 +491,11 @@ def audit(p, rows, c):
                 and credit(x) not in (100, None)
             ],
             {"页面意图": p["意图"], "有效样本": len(intents), "一致": sum(intents)},
-            missing,
+            {"待复核": p["待复核模块"]} if p.get("待复核模块") else missing,
             {z: bool(a.get(z)) for z in structure},
             problems,
             sum(bool(l["内部"] and l["锚文本"]) for l in p["链接"]),
-            [area for area in ("作者", "案例", "CTA") if a[area]],
+            [area for area in ("作者", "案例", "CTA") if a.get(area)],
         ]
         rules = [
             "核心目标区域加权命中率",

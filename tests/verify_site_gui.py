@@ -49,7 +49,7 @@ for site in sites:
     assert len(w.type_items) == len(cnt.keys() | set(FIELDS)) + 1
     for tree, group in [
         (w.types, w.type_items["服务"].parent()),
-        (w.tree, w.tree_items["GSC"].parent()),
+
     ]:
         assert not group.isExpanded()
         for expanded in (True, False):
@@ -64,6 +64,7 @@ for site in sites:
             a.processEvents()
             assert group.isExpanded() == expanded, group.text(0)
             assert w.view_name == "页面布局"
+    assert w.selector.count()==2 and w.more.actions()
     for key, it in w.type_items.items():
         if not key:
             continue
@@ -85,6 +86,8 @@ for site in sites:
             w.table.selectRow(0)
             a.processEvents()
             assert w.panels[0].model().rowCount() > 0
+            assert w.matrix.rowCount()==w.panels[0].model().rowCount()
+            w.bottom.setCurrentWidget(w.matrix)
             if kind in ("产品", "产品分类", "博客", "产品列表"):
                 assert (
                     w.grab()

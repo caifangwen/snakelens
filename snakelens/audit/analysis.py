@@ -42,13 +42,13 @@ AREAS = {
     "FAQ": '.faq,details,.accordion,.elementor-accordion,[itemtype$="FAQPage"]',
     "CTA": "button,.cta,.add_to_cart_button,.single_add_to_cart_button,form",
     "规格": "table,.specifications,.specs,.woocommerce-product-attributes",
-    "型号": ".sku,.model",
-    "短描述": ".woocommerce-product-details__short-description,.summary",
-    "长描述": "#tab-description,.description",
+    "型号": ".sku,.model,[itemprop=sku],[itemprop=model],.product-sku",
+    "短描述": ".woocommerce-product-details__short-description,.product-short-description,[itemprop=description],.product-summary",
+    "长描述": "#tab-description,.description,.product-description,[data-tab=description],#product-description",
     "应用": ".applications",
     "特点": ".features",
     "价格": ".price,[itemprop=price]",
-    "分类介绍": ".term-description,.category-description",
+    "分类介绍": ".term-description,.category-description,.taxonomy-description,.category-intro,.archive-description",
     "卡片": "li.product,.product-card,.products .product,.us_product_list article.product",
     "子分类": ".product-category",
     "选型": ".guide",
@@ -88,8 +88,45 @@ def extract(url, html, c, manual):
         t = s.select_one(css)
         return t.get(key, "") if t else ""
 
+    # Resolve common selectors from one ordered index per DOM phase.
+    # Complex selectors and user-defined expressions keep SoupSieve semantics.
+    from collections import defaultdict
+    index = defaultdict(list)
+    rank = {}
+    for pos, tag in enumerate(s.find_all(True)):
+        rank[id(tag)] = pos
+        index[tag.name].append(tag)
+        for name in tag.get("class", ()):
+            index["." + name].append(tag)
+        if tag.has_attr("id"):
+            index["#" + tag["id"]].append(tag)
+        for key in ("itemprop","rel","data-tab","aria-label","itemtype","href"):
+            if tag.has_attr(key):
+                index["[" + key].append(tag)
+
+    def select_fast(root,css):
+        import soupsieve
+        if not rank or css in c["区域"].get(kind, {}).values() or not re.fullmatch(r"""[\w., #\[\]="\-*$]+""",css):
+            return root.select(css)
+        picked={}
+        for part in css.split(","):
+            tail=part.strip().split(" ")[-1]
+            if re.fullmatch(r"[.#]?[\w-]+",tail):
+                key=tail
+            elif re.fullmatch(r"[\w-]+\.[\w-]+",tail):
+                key=tail[tail.index("."):]
+            else:
+                attr_match=re.search(r"\[(itemprop|rel|data-tab|aria-label|itemtype|href)[=$*]",tail)
+                if not attr_match:
+                    return root.select(css)
+                key="["+attr_match.group(1)
+            for tag in index[key]:
+                if part==key or soupsieve.match(part,tag):
+                    picked[rank[id(tag)]]=tag
+        return [picked[i] for i in sorted(picked)]
+
     def gather(el, css):
-        nodes = el.select(css)
+        nodes = select_fast(el,css) if el is s else el.select(css)
         ids = {id(x) for x in nodes}
         return "\n".join(
             txt(x) for x in nodes if not any(id(a) in ids for a in x.parents)
@@ -198,11 +235,14 @@ def extract(url, html, c, manual):
             if css.startswith("xpath:")
             else gather(s, css)
         )
+    overrides = {k:a[k] for k in c["区域"].get(kind, {})}
     if kind == "产品" and not a.get("采购意图") and "采购意图" not in c["区域"].get(kind,{}):
         a["采购意图"] = "\n".join(dict.fromkeys(
             txt(el) for el in s.select("main a,main button,main .w-btn,main [role=button]")
             if re.search(r"(?i)inquir|quotation|get a quote|add to cart|request pricing", txt(el))
         ))
+    rank.clear()
+    index.clear()
     hidden = (
         '[hidden],[aria-hidden=true],[style*="display:none"],[style*="display: none"]'
     )
@@ -221,13 +261,19 @@ def extract(url, html, c, manual):
     if "CTA" not in custom:
         a["CTA"] = gather(main, "a.w-btn,a.cta,form,.add_to_cart,[href*=quote]") or a.get("采购意图","")
     seen = set()
-    cards = main.select(AREAS["卡片"])
+    card_rule = custom.get("卡片", AREAS["卡片"])
+    if card_rule.startswith("xpath:"):
+        card_rule = AREAS["卡片"]
+    cards = main.select(card_rule)
     card_ids = {id(t) for t in cards}
+    product_links=list(dict.fromkeys(urljoin(url,x["href"]) for t in cards for x in t.select("a[href]") if x["href"].strip() and not x["href"].startswith(("#","javascript:","mailto:"))))
+    duplicates=0
     for t in cards:
         if any(id(parent) in card_ids for parent in t.parents):
             continue
         key = txt(t)
         if key in seen:
+            duplicates+=1
             t.extract()
         seen.add(key)
     a.update(
@@ -247,6 +293,29 @@ def extract(url, html, c, manual):
         a["卡片"] = gather(main, AREAS["卡片"])
     if kind in ("产品分类","产品列表"):
         a["卡片数"] = str(len(seen-{""}))
+        a["重复卡片数"]=str(duplicates)
+        a["产品链接数"]=str(len(product_links))
+        nxt=main.select_one('a[rel~=next],a.next,.pagination a.next-page')
+        a["下一页"]=urljoin(url,nxt.get("href","")) if nxt else ""
+        a.setdefault("全文",txt(main))
+        total=len(txt(main))
+        for node in main.select(card_rule):node.extract()
+        a["列表主体"]=txt(main)
+        if total:a["独立内容占比"]=f"{100*len(txt(main))/total:.1f}%"
+        if "列表" not in custom:a["列表"]=gather(main,AREAS["列表"])
+    if kind in ("博客列表","博客分类","服务列表","首页"):
+        selector={"首页":"nav a[href],.hero a[href]","服务列表":".service a[href],a[href*='/service']"}.get(kind,"article a[href],.post-card a[href]")
+        targets=list(dict.fromkeys(urljoin(url,t["href"]) for t in main.select(selector)))
+        a[{"首页":"业务入口","服务列表":"服务入口"}.get(kind,"文章链接")]="\n".join(targets)
+        if kind=="服务列表":a["服务数量"]=str(len(targets))
+    if kind=="联系":a["表单"]=str(len(main.select("form")))
+    if kind=="服务列表":a["服务内链"]="\n".join(t for t in targets if urlsplit(t).hostname==urlsplit(url).hostname)
+    if kind in ("案例","应用"):a["关联产品" if kind=="案例" else "推荐产品"]=gather(main,".product-card,.related-products,a[href*='/product/']")
+    if kind=="FAQ":
+        nodes=main.select("details,.faq-item,.accordion-item")
+        if nodes:
+            answered=sum(bool(txt(t.select_one(".answer,.accordion-body,[itemprop=text],p"))) for t in nodes)
+            a["回答完整度"]=f"{answered}/{len(nodes)}"
     # Keep the original block context for evidence; never sum blocks into body frequency.
     blocks = []
     for el in main.select("h1,h2,h3,h4,h5,h6,p,li,td,th,dt,dd,figcaption,summary"):
@@ -272,16 +341,20 @@ def extract(url, html, c, manual):
         value = txt(el)
         if value:
             blocks.append(dict(元素=el.name, 原文=value, 序号=len(blocks) + 1))
-    a["正文"] = a.get("正文", txt(main))
+    a["正文"] = a.get("正文", a.pop("全文",txt(main)))
     if kind == "产品":
         for field, css in {
-            "短描述":".post_content,.product-short-description",
-            "长描述":".feature_description,.product-description",
-            "特点":".feature_description,.key-features",
+            "短描述":".summary p,.product-intro,.post_content > p:first-of-type",
+            "长描述":".feature_description,.product-description,.post_content > p:not(:first-of-type)",
+            "特点":".feature_description,.key-features,.w-iconbox-title",
             "采购意图":".add_to_cart,.request-quote,.inquiry"
         }.items():
             if not a.get(field) and field not in custom:
                 a[field]=gather(main,css)
+        if not a.get("采购信息") and "采购信息" not in c["区域"].get(kind, {}):
+            a["采购信息"] = "\n".join(dict.fromkeys(
+                txt(el) for el in main.select("p,li") if re.search(
+                    r"(?i)\b(bulk orders?|minimum order quantity|not for retail|lead time|MOQ)\b", txt(el))))
     if kind == "产品分类" and not a.get("分类介绍") and "分类介绍" not in custom:
         a["分类介绍"] = next((txt(node) for node in main.select("p") if len(txt(node))>=80 and not node.find_parent("form")), "")
     if kind == "产品分类" and "子分类" not in custom and not a.get("子分类"):
@@ -298,11 +371,25 @@ def extract(url, html, c, manual):
             a["行业"] = ", ".join(dict.fromkeys(re.findall(r"(?i)\b(?:retailers?|importers?|distributors?|e-commerce|manufacturing|wholesale|construction|logistics|engineering|garden centers?)\b",a["正文"])))
     if kind == "产品列表" and not a.get("筛选"):
         a["筛选"]=gather(main,".w-filter,.w-filter-item")
-    sections = {"服务":{"服务范围":"scope|what we (do|offer)|services|manufacturing partner",
+    if kind == "产品":
+        labels = {"型号": r"model(?: no\.?| number)?|sku|item no\.?|型号",
+                  "材料": r"materials?|材质|材料", "MOQ": r"moq|minimum order quantity|起订量",
+                  "交期": r"lead time|delivery time|交期"}
+        for tr in main.select("table tr"):
+            cells = tr.find_all(["td", "th"], recursive=False)
+            if len(cells) != 2:
+                continue
+            for field, label in labels.items():
+                if not a.get(field) and field not in c["区域"].get(kind, {}) and re.fullmatch(label, txt(cells[0]).rstrip(":： "), re.I):
+                    a[field] = txt(cells[1])
+    sections = {"博客":{"结论":r"^(?:conclusions?|final thoughts|key takeaways|wrapping up|总结|结语)\b"},
+                "服务":{"服务范围":"scope|what we (do|offer)|services|manufacturing partner",
                        "流程":"process|workflow|how (it|we) work|step.by.step|from .+ to .+|milestone",
                        "行业":"industries|sectors|markets","案例":"case stud|projects"},
                 "产品分类":{"选型":"how to (choose|select)|buying guide|selection guide","子分类":"types of|categories"},
-                "产品":{"应用":"applications?|use cases|ideal for","规格":"specifications?|technical data"}}
+                "产品":{"应用":"applications?|use cases|ideal for|where to use|suitable for|应用场景|适用范围",
+                        "长描述":"product description|product overview|产品详情|产品介绍",
+                        "规格":"specifications?|technical data|技术参数|产品规格"}}
     for field, pattern_text in sections.get(kind,{}).items():
         if a.get(field) or field in c["区域"].get(kind,{}):
             continue
@@ -314,16 +401,29 @@ def extract(url, html, c, manual):
                     break
                 parts.append(txt(el))
             a[field]="\n".join(parts)
+    if kind == "产品" and not a.get("应用") and "应用" not in c["区域"].get(kind, {}):
+        # Only extract explicit use statements in product copy, never page-wide matches.
+        uses = []
+        for node in main.select(".post_content p,.post_content li,.product-description p,#tab-description p,.description p"):
+            if node.select_one("p,li") or node.find_parent(["form", "nav"]):
+                continue
+            for sentence in re.split(r"(?<=[.!?。])\s+", txt(node)):
+                if re.search(r"(?i)\b(?:ideal|suitable|perfect) for\s+\w|\b(?:can be|commonly) used (?:for|in)\s+\w|适用于", sentence):
+                    uses.append(sentence)
+        if uses:
+            a["应用"] = "\n".join(dict.fromkeys(uses))
+            a["应用依据"] = "产品正文中的用途语句，非独立栏目"
     if kind == "博客":
         a["标题结构"] = " → ".join(el.name.upper() for el in main.select("h1,h2,h3,h4,h5,h6"))
         a["内容深度"] = f'{len(words(a["正文"]))} 词 / {len(blocks)} 段'
     if kind == "产品":
         for field, label in {"材料":"materials?", "MOQ":"moq|minimum order quantity", "交期":"lead time|delivery time", "型号":"model(?: number)?|sku"}.items():
-            if not a.get(field):
+            if not a.get(field) and field not in c["区域"].get(kind, {}):
                 match = re.search(r"(?im)\b(?:"+label+r")\s*[:：]\s*([^\n;|]{1,90})", a["正文"])
                 if match:
                     a[field] = match.group(1).strip()
-    a.setdefault("导言", txt(main.find("p")))
+    if not a.get("导言") and "导言" not in custom:
+        a["导言"] = txt(main.find("p"))
     if kind == "产品":
         dimensions = re.findall(r"(?i)\b\d+(?:\.\d+)?\s*(?:x|×)\s*\d+(?:\.\d+)?\s*(?:ft|feet|mm|cm|m)\b",a["正文"])
         if not a.get("规格") and dimensions and "规格" not in custom:
@@ -334,9 +434,11 @@ def extract(url, html, c, manual):
             a["材料"] = ", ".join(dict.fromkeys(re.findall(r"\b(?:stainless steel|steel|alumin[i]?um|polycarbonate|polyester|wood|PVC|HDPE|fabric)\b",a["正文"],re.I)))
         if not a.get("采购意图"):
             a["采购意图"]=" | ".join(dict.fromkeys(re.findall(r"\b(?:request a quot(?:e|ation)|inquire now|get a quote|add to cart)\b",a.get("CTA",""),re.I)))
+    a.update(overrides)
     can = attr("link[rel~=canonical]", "href")
     return dict(
         类型=kind,
+        产品链接=product_links,
         段落=blocks if "正文" not in custom else [],
         依据=why,
         置信度=confidence,

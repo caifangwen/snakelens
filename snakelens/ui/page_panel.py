@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QTableView,
     QAbstractItemView,
 )
-from snakelens.ui import workbench
+from snakelens.ui import workbench,workspace
 from snakelens.audit.page_layout import COLUMNS
 
 LAYOUT = ("页面布局", "最新页面布局")
@@ -70,18 +70,31 @@ def setup(w, box):
 
 
 def select(w, item):
-    if not item or not w.data or w.busy:
+    if not item or not w.data:
         return
     kind = item.data(0, Qt.UserRole)
     if kind is None:
         return
+    if w.view_name=="辅助词分布":
+        w.remember_kind=kind
+        w.display("辅助词分布")
+        return
     if w.view_name not in LAYOUT:
-        workbench.choose(w, "页面布局")
+        w.remember_kind=""
+        workbench.choose(w, "最新页面布局" if "最新页面布局" in w.data else "页面布局")
+        item = w.type_items.get(kind)
+        if not item:
+            return
+    if w.busy:
+        w.pending_profile = kind
     combo = w.archive_filters["页面类型"]
     if combo.findText(kind) < 0:
         combo.addItem(kind)
+    w.problem=""
     w.store_columns()
+    w.scope_urls=None
     w.profile = kind
+    w.remember_kind=kind
     combo.setCurrentIndex(max(0, combo.findText(kind)))
     w.table.sortByColumn(-1, Qt.AscendingOrder)
     w.grid.beginResetModel()
@@ -98,7 +111,10 @@ def select(w, item):
     with QSignalBlocker(w.types):
         w.types.setCurrentItem(item)
     w.type_settings.setVisible(kind in FIELDS and kind not in ("未测", "待确认"))
-    w.filter_count()
+    workspace.visibility(w)
+    w.filter_archive()
+    if not w.proxy.rowCount():
+        populate(w, {}, type(w.grid))
     if w.proxy.rowCount() and not w.table.currentIndex().isValid():
         w.table.selectRow(0)
 
@@ -176,6 +192,17 @@ def setup_tabs(w):
         table.horizontalHeader().setStretchLastSection(True)
         w.bottom.addTab(table, label)
         w.panels.append(table)
+    from PySide6.QtWidgets import QTableWidget,QPlainTextEdit
+    w.matrix=QTableWidget()
+    workbench.compact(w.matrix)
+    w.matrix.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    w.matrix.cellClicked.connect(lambda i,j:workspace.evidence(w,i,j))
+    w.original=QPlainTextEdit()
+    w.advice=QPlainTextEdit()
+    for panel,label in [(w.matrix,"区域检测"),(w.original,"原文"),(w.advice,"优化建议")]:
+        if panel!=w.matrix:panel.setReadOnly(True)
+        w.bottom.addTab(panel,label)
+        w.panels.append(panel)
     w.panels[0].clicked.connect(lambda index: show_evidence(w,w.panels[0].grid.rows[index.row()]))
 
 
@@ -207,6 +234,7 @@ def show_evidence(parent, row):
 
 
 def populate(w, row, model):
+    workspace.matrix(w,row)
     for table, key, keys, widths in zip(
         w.panels,
         ("词条明细", "评分明细"),

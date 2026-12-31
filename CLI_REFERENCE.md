@@ -129,3 +129,9 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens stuffing list · 堆砌线索
 - snakelens content-gap analyze · 内容缺口
 - snakelens mcp serve --transport stdio
+
+## 区域矩阵
+
+`snakelens matrix list --project demo --page-type 产品 --limit 20 --fields URL,关键词,类型,判断,目标区域,区域状态 --format json`
+
+可选 `--url` 限定单页，按 `--offset` 分页。读取本地快照，区域列为次数，未采集为空，不适用为 —。

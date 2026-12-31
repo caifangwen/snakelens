@@ -14,6 +14,7 @@ TOOLS = {
     "get_keyword_candidates": "candidates list",
     "get_mapping_conflicts": "conflicts list",
     "get_ranking_switches": "switches list",
+    "get_area_matrix":"matrix list",
     "get_match_evidence": "evidence list",
     "get_match_reviews": "reviews list",
     "semantic_analysis": "semantic analyze",
@@ -95,12 +96,14 @@ def server(read_only=False):
             limit: int = 25,
             offset: int = 0,
             fields: list[str] | None = None,
+            page_type: str = "",
         ) -> Result:
             return execute(
                 cmd,
                 Input(
                     project=project,
                     url=url,
+                    page_type=page_type,
                     limit=min(limit, 100),
                     offset=offset,
                     fields=fields or [],

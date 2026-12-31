@@ -35,6 +35,7 @@ GROUPS = dict(
     candidates="list",
     conflicts="list",
     switches="list",
+    matrix="list",
     evidence="list",
     reviews="list decide",
     coverage="show",

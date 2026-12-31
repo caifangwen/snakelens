@@ -36,6 +36,7 @@ VIEWS = dict(
     candidates="候选关键词",
     conflicts="映射检查",
     switches="排名切换",
+    matrix="区域矩阵",
     evidence="匹配证据",
     reviews="匹配复核记录",
     coverage="覆盖率",

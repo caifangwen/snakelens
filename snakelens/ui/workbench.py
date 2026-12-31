@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QBrush
 GROUPS = [
     (
         "核心审计",
-        "概览 页面布局 页面清单 关键词映射 关键词分布 覆盖率 审计评分 技术问题",
+        "概览 页面布局 页面清单 关键词映射 关键词分布 辅助词分布 辅助词落点 覆盖率 审计评分 技术问题",
     ),
     (
         "抓取与历史",
@@ -13,7 +13,7 @@ GROUPS = [
     ),
     (
         "关键词分析",
-        "关键词库 缺失词 匹配证据 候选关键词 映射检查 匹配复核记录 堆砌线索 蚕食线索 语义分析 语义匹配 关键词规划",
+        "关键词库 区域矩阵 缺失词 匹配证据 候选关键词 映射检查 匹配复核记录 堆砌线索 蚕食线索 语义分析 语义匹配 关键词规划",
     ),
     (
         "历史词条",
@@ -74,7 +74,8 @@ def setup(win, box, split):
     win.tree.setColumnWidth(1, 57)
     win.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     win.tree.setExpandsOnDoubleClick(False)
-    right.addWidget(win.tree)
+    win.right=right
+    win.tree.hide()
     split.addWidget(panel)
     win.tree.itemClicked.connect(
         lambda item, col: (
@@ -147,13 +148,14 @@ def sync(win, name):
                 root = win.tree.topLevelItem(i)
                 root.setExpanded(root.text(0) == "核心审计" or root == child.parent())
             win.tree.scrollToItem(child)
-            parent = child.parent()
-            names = [parent.child(i).text(0) for i in range(parent.childCount())]
+            core=["概览","页面布局","关键词分布","辅助词分布","内容质量","技术问题","链接","优化机会"]
+            names=[x for x in core if x in win.tree_items]
+            if name not in names:names.append(name)
             if names != [win.tabs.tabData(i) for i in range(win.tabs.count())]:
                 while win.tabs.count():
                     win.tabs.removeTab(0)
                 for title in names:
-                    idx = win.tabs.addTab(title)
+                    idx = win.tabs.addTab({"页面布局":"页面审计","关键词分布":"关键词布局","技术问题":"技术 SEO","链接":"内链"}.get(title,title))
                     win.tabs.setTabData(idx, title)
             win.tabs.setCurrentIndex(names.index(name))
 
@@ -172,7 +174,9 @@ def compact(table):
 
 def width(key):
     if key == "关键词布局":
-        return 270
+        return 230
+    if key.endswith("页") and key!="页面":return max(62,16*len(key)+12)
+    if key=="完整度":return 66
     if key.endswith("命中率"):
         return 85
     if key in ("位置命中率", "抓取策略"):
@@ -248,6 +252,7 @@ def paint(win):
     #crawlBar QLabel{{background:transparent;color:white;font-weight:700;font-size:13px}}
     #crawlBar QPushButton{{background:#383d46;border:1px solid #525761;color:#fff;padding:4px 11px;border-radius:3px}}
     #crawlBar QPushButton:hover{{background:#505762}}
+    QPushButton#start{{background:#C51F3A;color:white;font-weight:bold;padding:6px 12px;border-radius:3px}}
     #crawlBar QPushButton#start{{background:#C51F3A;border-color:#C51F3A;font-weight:bold}}
     #crawlBar QLabel#wordmark{{font-size:18px;font-weight:700}}
     #crawlBar QPushButton#start:pressed,#crawlBar QPushButton#start:hover{{background:#A3182E}}

@@ -51,7 +51,13 @@ def conflicts(report, pages, rivals, metrics):
         if len(urls) < 2:
             continue
         performance = {u: metrics(rows) for u, rows in queries.items()}
-        if len(mapping) > 1:
+        from snakelens.keywords.distribution import supporting
+        shared = bool(mapping) and sum(
+            any(not supporting(row) for row in terms) for terms in mapping.values()
+        ) <= 1 and any(supporting(row) for terms in mapping.values() for row in terms)
+        if shared and sum((x.get("曝光") or 0)>0 for x in performance.values()) < 2:
+            continue
+        if len(mapping) > 1 and not shared:
             duplicates.append(
                 dict(
                     URL=sorted(mapping)[0],

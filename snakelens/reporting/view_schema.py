@@ -1,8 +1,14 @@
 """Core columns exist independently of the first row, sheet or project."""
 
 SCHEMA = {}
-for spec in """概览 指标 数值
+for spec in """区域矩阵 URL 页面类型 关键词 类型 判断 Title H1 正文 目标区域 命中区域 区域状态
+历史对比 URL 字段 变化 旧值 新值
+语义分析 URL 关键词 语义分 匹配片段
+意图建议 URL 关键词 建议意图 状态
+概览 指标 数值
 关键词映射 URL 关键词 类别 角色 类型依据 意图 优先级 权重 目标区域 模式 变体 审核 来源 备注
+辅助词分布 关键词 实际分布页 正文页 共现页 规划页 已测页 命中率 位置命中率 缺失页 位置错误页 待核实页 规划外出现页 标题页 ALT页 命中页 位置达标页 涉及类型
+辅助词落点 关键词 URL 页面类型 范围 判断 同页辅助词 词类 目标区域 命中区域 Title次数 H1次数 正文次数 Meta次数 ALT次数 原文片段
 关键词分布 URL 关键词 类别 角色 状态 类型 目标区域 命中区域 Title次数 H1次数 正文次数 Meta次数 ALT次数 规格次数 FAQ次数 证据 建议
 关键词库 关键词 类别 角色 意图 优先级 权重 URL 目标区域 命中区域 状态 类型依据
 页面清单 URL 类型 HTTP Title 词数 意图 时间 最终地址 渲染 抓取策略 Canonical 错误

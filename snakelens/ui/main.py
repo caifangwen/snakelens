@@ -1,9 +1,10 @@
 import os, sys, json, threading
+from collections import defaultdict
 from PySide6.QtWidgets import *
 from PySide6.QtCore import *
 from PySide6.QtGui import *
 from snakelens.ui.desktop_service import desktop, projects, path, root, DB, export, fmt
-from snakelens.ui import workbench
+from snakelens.ui import workbench,workspace
 from snakelens.ui import page_panel
 from snakelens.storage.files import fields
 from snakelens.ui.dashboard import Overview
@@ -87,7 +88,7 @@ class Grid(QAbstractTableModel):
             return Qt.AlignRight | Qt.AlignVCenter
         if i.isValid() and role == Qt.DisplayRole:
             v = self.rows[i.row()].get(self.keys[i.column()])
-            if self.keys[i.column()].endswith("命中率") and v is not None:
+            if (self.keys[i.column()].endswith("命中率") or self.keys[i.column()]=="完整度") and v is not None:
                 return f"{v:.1f}%"
             if (
                 self.keys[i.column()].endswith("覆盖率")
@@ -103,6 +104,8 @@ class ProjectFilter(QSortFilterProxyModel):
     def filterAcceptsRow(self, row, parent):
         model = self.sourceModel()
         if model and row < len(model.rows):
+            if self.parent().scope_urls is not None and model.rows[row].get("URL") not in self.parent().scope_urls:return False
+            if self.parent().problem and not workspace.matches(model.rows[row], self.parent().problem):return False
             for key, widget in self.parent().archive_filters.items():
                 if (
                     widget.currentIndex() > 0
@@ -143,17 +146,19 @@ class KeywordTags(QStyledItemDelegate):
 
 
 class Window(QMainWindow):
-    def __init__(self):
+    def __init__(self,home=False):
         super().__init__()
-        self.setWindowTitle("SnakeLens — Website Intelligence")
+        self.setWindowTitle("SnakeLens 3.0  ·  网站审计工作台")
         icon = QIcon(os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "mark.svg"))
         self.setWindowIcon(icon)
         self.resize(1380, 860)
         self.data = {}
+        self.remember_kind=""
+        self.scope_urls=None
         self.worker = None
         self.busy = False
         w = QWidget()
-        self.setCentralWidget(w)
+        workspace.setup_home(self,w)
         layout = QVBoxLayout(w)
         layout.setSpacing(0)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -186,11 +191,12 @@ class Window(QMainWindow):
         )
         self.project.setMinimumWidth(211)
         bar.addWidget(self.project)
+        workspace.setup_bar(self,bar,layout)
         self.url = QLineEdit()
         self.url.setPlaceholderText("https://  输入网址，多个地址用空格分隔")
         bar.addWidget(self.url, 1)
         for label, fn in [
-            ("开始抓取", self.crawl),
+            ("单页", self.crawl),
             ("暂停", self.pause),
             ("停止", self.stop),
             ("映射关键词", self.map),
@@ -317,11 +323,11 @@ class Window(QMainWindow):
         self.settings = QSettings(str(root / "layout.ini"), QSettings.IniFormat)
         self.view_name = ""
         split = self.split = QSplitter()
-        workspace = QHBoxLayout()
-        workspace.setSpacing(2)
-        layout.addLayout(workspace, 1)
-        page_panel.setup(self, workspace)
-        workspace.addWidget(split, 1)
+        body_layout = QHBoxLayout()
+        body_layout.setSpacing(2)
+        layout.addLayout(body_layout, 1)
+        page_panel.setup(self, body_layout)
+        body_layout.addWidget(split, 1)
         self.nav = QListWidget()
         self.nav.hide()
         self.deck = QSplitter(Qt.Vertical)
@@ -343,11 +349,12 @@ class Window(QMainWindow):
         filters.setContentsMargins(3, 4, 5, 4)
         filters.setSpacing(4)
         filters.addWidget(self.heading)
-        self.type_settings = QPushButton("本类抓取与评分")
+        self.type_settings = QPushButton("模板与抓取评分")
         self.type_settings.clicked.connect(self.profile_settings)
         self.type_settings.hide()
         filters.addWidget(self.type_settings)
         filters.addStretch()
+        workspace.setup_views(self,box,filters,self.right)
         self.find.setClearButtonEnabled(True)
         QShortcut(QKeySequence.Find, self, activated=self.find.setFocus)
         self.find.setMaximumWidth(340)
@@ -367,6 +374,7 @@ class Window(QMainWindow):
         self.find.textChanged.connect(self.filter_count)
         self.table = QTableView()
         self.table.setItemDelegate(KeywordTags(self))
+        box.addWidget(self.preview,1)
         box.addWidget(self.table, 1)
         self.table.setModel(self.proxy)
         self.table.doubleClicked.connect(self.type_details)
@@ -397,6 +405,12 @@ class Window(QMainWindow):
         self.bottom.addTab(self.detail, "原始 JSON")
         self.bottom.addTab(self.overview, "分布图")
         self.bottom.addTab(self.log, "运行日志")
+        self.term_pages=QTableView()
+        workbench.compact(self.term_pages)
+        self.term_pages.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.term_pages.doubleClicked.connect(self.open_term_page)
+        self.bottom.addTab(self.term_pages,"辅助词落点")
+        self.bottom.setTabVisible(self.bottom.indexOf(self.term_pages),False)
         page_panel.setup_tabs(self)
         self.deck.addWidget(self.bottom)
         self.deck.setSizes([560, 160])
@@ -414,8 +428,9 @@ class Window(QMainWindow):
         self.monitor.timeout.connect(self.sample_usage)
         self.monitor.start(2000)
         self.progress = QProgressBar()
-        self.progress.setFixedSize(115, 5)
+        self.progress.setFixedSize(148, 18)
         self.progress.setTextVisible(False)
+        self.progress.setFormat("%v / %m")
         self.statusBar().addPermanentWidget(self.progress)
         for label, pane, index in [
             ("详情 F6", self.deck, 1),
@@ -441,7 +456,10 @@ class Window(QMainWindow):
             self.deck.restoreState(self.settings.value("dense/deck"))
         self.theme()
         self.controls(False)
-        self.load()
+        if home:workspace.home(self)
+        else:
+            workspace.first_screen(self,self.project.currentText())
+            self.load()
 
     def row_menu(self, position):
         idx = self.table.indexAt(position)
@@ -500,9 +518,23 @@ class Window(QMainWindow):
             self.settings.setValue("dense/schema/" + key, json.dumps(self.grid.keys))
 
     def switch_project(self, name):
+        workspace.enter(self)
+        self.remember_kind=""
+        self.scope_urls=None
+        self.profile=""
+        self.problem=""
+        self.metrics.setText("正在读取本地快照…")
+        self.bottom.setCurrentWidget(self.log)
+        self.log.clear()
+        self.stats.clear()
+        self.by_url={}
         self.data = {}
         self.url.clear()
         self.nav.clear()
+        self.types.clear()
+        self.type_items={}
+        self.type_source=None
+        workspace.first_screen(self,name)
         self.load()
 
     def theme(self):
@@ -520,8 +552,10 @@ class Window(QMainWindow):
     def controls(self, running):
         for key, button in self.buttons.items():
             button.setEnabled(running if key in ("暂停", "停止") else not running)
+        for control in (self.audit_button,self.scope_button,self.home_button,self.type_settings):control.setEnabled(not running)
         self.buttons["暂停"].setText("暂停")
         self.progress.setRange(0, 0 if running else 1)
+        self.progress.setTextVisible(running)
         if not running:
             self.progress.setValue(1)
 
@@ -594,9 +628,14 @@ class Window(QMainWindow):
         self.controls(True)
         self.project.setDisabled(True)
         self.menuBar().setDisabled(True)
+        self.guide.setDisabled(True)
         self.statusBar().showMessage("正在处理…")
         w = self.worker = Work(fn)
-        w.info.connect(self.log.appendPlainText)
+        self.started=workspace.time.monotonic()
+        self.error_count=0
+        self.task_label="读取与分析"
+        self.timer.start(500)
+        w.info.connect(lambda line:workspace.progress(self,line))
         w.done.connect(self.ready)
         w.error.connect(self.failed)
         w.finished.connect(self.finish)
@@ -604,6 +643,11 @@ class Window(QMainWindow):
 
     def finish(self):
         self.busy = False
+        self.timer.stop()
+        if self.worker.isInterruptionRequested():self.statusBar().showMessage("任务已停止，已完成的快照保留")
+        self.preview.hide()
+        self.table.show()
+        workspace.finish_open(self)
         if getattr(self, "pending_profile", "") and self.view_name in page_panel.LAYOUT:
             item = self.type_items.get(self.pending_profile)
             if item:
@@ -612,10 +656,14 @@ class Window(QMainWindow):
                 self.types.setCurrentItem(item)
         self.pending_profile = ""
         self.controls(False)
+        if self.data:
+            self.filter_count()
         self.project.setEnabled(True)
         self.menuBar().setEnabled(True)
+        self.guide.setEnabled(True)
 
     def failed(self, msg):
+        self.after_open=""
         self.statusBar().showMessage("失败")
         self.log.appendPlainText(msg)
         QMessageBox.warning(self, "操作失败", msg)
@@ -623,10 +671,11 @@ class Window(QMainWindow):
     def load(self, op="", arg=None):
         name = self.project.currentText()
         self.pending_profile = getattr(self, "profile", "") if op else ""
+        self.current_op=op
         self.start(lambda log, control: desktop(name, op, arg, log, control))
 
     def ready(self, data):
-        self.statusBar().showMessage("已完成  ·  " + str(root))
+        self.statusBar().showMessage(f"已完成   ·   {workspace.time.monotonic()-self.started:.1f} 秒   ·   失败 {self.error_count}")
         if data is None:
             return
         if isinstance(data, tuple):
@@ -643,6 +692,11 @@ class Window(QMainWindow):
             self.nav.setCurrentItem(self.nav.findItems(name, Qt.MatchExactly)[0])
             self.display(name)
             return
+        from collections import defaultdict
+        self.by_url=defaultdict(list)
+        for item in data.get("区域矩阵",[]):self.by_url[item["URL"]].append(item)
+        self.data=data
+        workspace.refresh(self)
         if data["项目配置"][0].get("单站") and "页面布局" in data:
             data = {"页面布局": data["页面布局"], **data}
         if "实测概览" in data and not data.get("页面清单"):
@@ -672,11 +726,18 @@ class Window(QMainWindow):
             if self.nav.item(i).text() not in data:
                 self.nav.takeItem(i)
         self.data = data
+        if self.nav.count():
+            for key in visible:
+                if not self.nav.findItems(key,Qt.MatchExactly):self.nav.addItem(key)
         if not self.nav.count():
-            self.nav.addItems(list(data))
+            self.nav.addItems(visible)
             self.nav.setCurrentRow(0)
         else:
             self.display(self.nav.currentItem().text())
+        if getattr(self,"current_op","")=="启动审计":
+            workbench.choose(self,"最新页面布局" if "最新页面布局" in data else "页面布局")
+            self.selector.setCurrentIndex(0)
+            self.current_op=""
 
     def analyze_semantics(self):
         url = self.url.text().strip()
@@ -705,6 +766,25 @@ class Window(QMainWindow):
             return ("模型管理", result.data)
 
         self.start(work)
+
+    def open_term_page(self,index):
+        if not index.isValid():return
+        item=self.term_pages.model().rows[index.row()]
+        url=item["URL"]
+        workbench.choose(self,"最新页面布局" if "最新页面布局" in self.data else "页面布局")
+        self.types.setCurrentItem(self.type_items[""])
+        for i,r in enumerate(self.grid.rows):
+            if r["URL"]==url:
+                target=self.proxy.mapFromSource(self.grid.index(i,0))
+                if target.isValid():
+                    self.table.selectRow(target.row())
+                    self.table.scrollTo(target)
+                    self.bottom.setCurrentWidget(self.matrix if item["范围"]=="规划内" else self.original)
+                    for j,term in enumerate(self.matrix.matrix_rows):
+                        if term["关键词"].casefold()==item["关键词"].casefold():
+                            self.matrix.selectRow(j)
+                            break
+                return
 
     def type_details(self, index):
         if self.view_name == "关键词分布" and index.isValid():
@@ -747,6 +827,7 @@ class Window(QMainWindow):
         self.filter_count()
 
     def filter_count(self, *args):
+        workspace.guide(self)
         if self.view_name in page_panel.LAYOUT:
             name = (
                 self.archive_filters["页面类型"].currentText()
@@ -754,8 +835,11 @@ class Window(QMainWindow):
                 else "全部"
             )
             self.heading.setText(
-                f"{self.view_name}   ·   {name}   {self.proxy.rowCount()} 页"
+                f"当前 · {self.problem or name}   {self.proxy.rowCount()} 页"
             )
+            return
+        if self.view_name=="辅助词分布":
+            self.heading.setText(f"{getattr(self,'remember_kind','') or '全站'} · 辅助词 {self.proxy.rowCount()} 个")
             return
         if self.view_name in ("概览", "实测概览"):
             return
@@ -765,12 +849,18 @@ class Window(QMainWindow):
             )
 
     def display(self, name):
+        self.heading.setToolTip("")
+        scope=workspace.action_tabs(self,name)
+        self.scope_urls=None
+        if scope and name not in page_panel.LAYOUT and name!="辅助词分布":
+            self.scope_urls={r["URL"] for r in self.data.get("最新页面布局",self.data.get("页面布局",[])) if r["页面类型"]==scope}
+        workspace.reset(self)
         summary = name in ("概览", "实测概览")
         workbench.sync(self, name)
         page_panel.sync(self, name)
         layout_page = name in page_panel.LAYOUT
         for panel in self.panels:
-            self.bottom.setTabVisible(self.bottom.indexOf(panel), layout_page)
+            self.bottom.setTabVisible(self.bottom.indexOf(panel), layout_page or name in ("关键词分布","区域矩阵"))
         if layout_page:
             page_panel.populate(self, {}, Grid)
         self.properties = Grid([])
@@ -781,6 +871,9 @@ class Window(QMainWindow):
             self.bottom.setCurrentIndex(2)
         elif layout_page:
             self.bottom.setCurrentWidget(self.panels[0])
+        elif name in ("关键词分布","区域矩阵"):
+            page_panel.populate(self,{},Grid)
+            self.bottom.setCurrentWidget(self.matrix)
         elif self.bottom.currentIndex() != 1:
             self.bottom.setCurrentIndex(0)
         self.find.clear()
@@ -790,10 +883,27 @@ class Window(QMainWindow):
         self.profile = ""
         self.type_settings.hide()
         self.view_name = name
-        self.grid = Grid(self.data.get(name, []))
+        self.bottom.setTabVisible(self.bottom.indexOf(self.term_pages),name=="辅助词分布")
+        if name=="辅助词分布":
+            from snakelens.keywords.distribution import summary
+            if scope in self.type_items:
+                with QSignalBlocker(self.types):
+                    self.types.setCurrentItem(self.type_items[scope])
+            self.term_index=defaultdict(list)
+            for item in self.data["辅助词落点"]:
+                if not scope or item["页面类型"]==scope:
+                    self.term_index[item["关键词"]].append(item)
+            self.grid=Grid(summary(self.data["辅助词落点"],scope or ""))
+            self.bottom.setCurrentWidget(self.term_pages)
+            self.term_pages.setModel(Grid([]))
+        else:
+            self.grid = Grid(self.data.get(name, []))
         self.grid.dark = self.dark
         if name in page_panel.COLUMN_SETS:
             self.grid.keys = page_panel.COLUMN_SETS[name].copy()
+            if name=="区域矩阵":
+                from snakelens.audit.matrix import zones
+                self.grid.keys=list(dict.fromkeys(["URL","关键词","类型","判断","页面类型",*zones(scope or ""),*(k for row in self.grid.rows for k in row.get("区域状态",{})),"角色","意图","权重","目标区域","命中区域"]))
         for key, widget in self.archive_filters.items():
             widget.blockSignals(True)
             widget.clear()
@@ -841,22 +951,50 @@ class Window(QMainWindow):
             else:
                 for i in range(len(self.grid.keys)):
                     self.table.showColumn(i)
-        if layout_page and self.proxy.rowCount():
+        workspace.visibility(self)
+        workspace.guide(self)
+        if scope and layout_page and scope in self.type_items:
+            self.types.setCurrentItem(self.type_items[scope])
+        if self.scope_urls is not None:self.heading.setText(f"{scope} · {name} · {self.proxy.rowCount()} 条")
+        if name=="辅助词分布":
+            self.heading.setText(f"{scope or '全站'} · 辅助词 {len(self.grid.rows)} 个")
+            self.heading.setToolTip("命中率以规划内已测页为分母。规划外仅查 Title、H1、正文、Meta、ALT 的字面命中。双击下方 URL 查看页面。")
+            if self.proxy.rowCount():self.table.selectRow(0)
+        if layout_page:self.filter_count()
+        if (layout_page or name in ("关键词分布","区域矩阵")) and self.proxy.rowCount():
             self.table.selectRow(0)
         if not self.grid.rows:
-            self.detail.setPlainText("暂无记录。请抓取页面或导入对应数据。")
+            self.detail.clear()
 
     def inspect(self, i):
         if not i.isValid():
-            if self.view_name in page_panel.LAYOUT:
+            if self.view_name=="辅助词分布":
+                self.term_pages.setModel(Grid([]))
+            if self.view_name in (*page_panel.LAYOUT,"关键词分布","区域矩阵"):
                 page_panel.populate(self, {}, Grid)
                 self.detail.clear()
                 self.properties = Grid([])
                 self.props.setModel(self.properties)
             return
         x = self.grid.rows[self.proxy.mapToSource(i).row()]
-        if self.view_name in page_panel.LAYOUT:
-            page_panel.populate(self, x, Grid)
+        if self.view_name=="辅助词分布":
+            details=Grid(self.term_index[x["关键词"]])
+            details.keys=[k for k in page_panel.COLUMN_SETS["辅助词落点"] if k!="关键词"]
+            self.term_pages.setModel(details)
+            for j,key in enumerate(details.keys):
+                self.term_pages.setColumnWidth(j,260 if key=="URL" else 195 if key=="同页辅助词" else 150 if key in ("目标区域","命中区域") else 85)
+            self.bottom.setCurrentWidget(self.term_pages)
+            self.overview_text.setPlainText(f"{x['关键词']}\n\n共 {x['实际分布页']} 页出现，其中 {x['共现页']} 页与其他辅助词共现。多页复用不扣分。\n\n规划内已测 {x['已测页']} 页，位置达标 {x['位置达标页']} 页。\n规划外另有 {x['规划外出现页']} 页出现该词，不计入规划命中率。\n\n双击下方落点查看页面。")
+        if self.view_name not in page_panel.LAYOUT and x.get("URL"):
+            workspace.inspect(self,next((r for r in self.data.get("最新页面布局",self.data.get("页面布局",[])) if r["URL"]==x["URL"]),{}))
+        if self.view_name in page_panel.LAYOUT or self.view_name in ("关键词分布","区域矩阵"):
+            selected=x if self.view_name in page_panel.LAYOUT else next((r for r in self.data.get("最新页面布局",self.data.get("页面布局",[])) if r["URL"]==x.get("URL")),{})
+            page_panel.populate(self, selected, Grid)
+            if self.view_name not in page_panel.LAYOUT:
+                for index,r in enumerate(self.matrix.matrix_rows):
+                    if r["关键词"]==x.get("关键词"):
+                        self.matrix.selectRow(index)
+                        break
         priority = ["关键词", "判断", "URL", "证据", "标题", "一级标题", "建议", "问题"]
         self.properties = Grid(
             [
@@ -989,6 +1127,7 @@ class Window(QMainWindow):
     def crawl(self, op=False):
         if self.url.text().strip():
             self.load(op or "抓取", self.url.text().split())
+        else:self.url.setFocus();self.statusBar().showMessage("请输入单页网址，或使用启动审计")
 
     def pause(self):
         if self.busy:
@@ -1007,6 +1146,9 @@ class Window(QMainWindow):
             e.ignore()
             self.statusBar().showMessage("等待当前操作结束后请再关闭")
             return
+        if getattr(self,"indexer",None) and self.indexer.isRunning():
+            self.indexer.requestInterruption()
+            self.indexer.wait()
         self.store_columns()
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("dense/split", self.split.saveState())
@@ -1238,7 +1380,7 @@ class Window(QMainWindow):
             return self.failed("请在历史记录中按 Ctrl 选中同一 URL 的两个版本")
         a, b = sorted(x["版本"] for x in rows)
         self.service_view(
-            "history compare", "版本对比", url=rows[0]["URL"], before=a, after=b
+            "history compare", "历史对比", url=rows[0]["URL"], before=a, after=b
         )
 
     def workflow_editor(self):
@@ -1473,15 +1615,31 @@ def launch():
 
     multiprocessing.freeze_support()
     app = QApplication(sys.argv)
-    window = Window()
+    window = Window(home="--project" not in sys.argv and "--smoke" not in sys.argv)
     window.show()
+    if "--smoke-home" in sys.argv:
+        def verify_home():
+            visible = window.home_table.isVisible()
+            # Run closeEvent so the summary reader is joined before Qt exits.
+            window.close()
+            app.exit(0 if visible else 1)
+
+        QTimer.singleShot(0, verify_home)
     if "--smoke" in sys.argv:
 
         def verify():
             if window.busy:
                 QTimer.singleShot(100, verify)
             else:
-                app.exit(0 if window.data and window.nav.count() > 15 else 1)
+                ok=bool(window.data and window.nav.count()>15)
+                if ok and "--project" in sys.argv:
+                    ok=window.project.currentText()==sys.argv[sys.argv.index("--project")+1]
+                    if "--check-workspace" in sys.argv:
+                        for kind in ("产品","产品分类","博客","产品列表","服务"):
+                            window.types.setCurrentItem(window.type_items[kind])
+                            window.bottom.setCurrentWidget(window.matrix)
+                            ok=ok and window.profile==kind and (not window.proxy.rowCount() or window.matrix.rowCount()==len(window.selected()[0]["词条明细"]))
+                app.exit(0 if ok else 1)
 
         QTimer.singleShot(200, verify)
     sys.exit(app.exec())

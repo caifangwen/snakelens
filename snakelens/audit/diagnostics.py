@@ -22,8 +22,8 @@ def extra(report, valid, terms, rivals):
                     len(a.get("H" + str(i), "").splitlines()) for i in range(1, 7)
                 ),
                 最长句字符=max(map(len, sentences), default=0),
-                作者=a["作者"],
-                引用=a["引用"],
+                作者=a.get("作者"),
+                引用=a.get("引用"),
             )
         )
         block = bool(

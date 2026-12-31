@@ -34,10 +34,11 @@ class Test(unittest.TestCase):
                 print,
                 lambda: True,
             )
-            pages = list(db.latest().values())
+            pages = db.latest()
             srv.shutdown()
-            self.assertEqual(pages[0]["区域"]["正文"], "Loaded")
-            for p in pages[1:]:
+            self.assertEqual(pages[base + "/product/x"]["区域"]["正文"], "Loaded")
+            for route in ("/bad", "/private"):
+                p = pages[base + route]
                 self.assertEqual(
                     match(dict(关键词="test"), p, DEFAULT)["状态"], "未执行检测"
                 )
