@@ -185,6 +185,9 @@ def conflicts(report, pages, rivals, metrics):
                 意图=intents,
                 页面及正文次数=counts,
                 排名切换次数=shifts,
+                证据来源="排名切换" if shifts else "搜索表现" if any(
+                    u in performance for u in sample
+                ) else "规划与正文",
                 相似证据=overlaps[:8],
                 搜索表现={u: performance[u] for u in sample if u in performance},
                 建议主页面=primary,

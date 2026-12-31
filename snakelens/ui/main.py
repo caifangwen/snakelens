@@ -257,6 +257,7 @@ class Window(QMainWindow):
                     "选中行转任务": self.tasks,
                     "批量更新任务状态": self.change_tasks,
                     "按新快照复检所选任务": lambda: self.change_tasks(True),
+                    "跨站对比": self.cross_sites,
                     "比较两次历史记录": self.history,
                     "比较 GSC 时段": self.periods,
                 },
@@ -1124,6 +1125,26 @@ class Window(QMainWindow):
         n, ok = QInputDialog.getInt(self, "比较区间", "前后各多少天", 28, 1, 3660)
         if ok:
             self.service_view("gsc compare", "GSC 时段对比", split_date=pivot, days=n)
+
+    def cross_sites(self):
+        options = [x for x in projects() if x != self.project.currentText()]
+        if not options:
+            return self.failed("请先在另一项目抓取对比网站")
+        other, ok = QInputDialog.getItem(self, "跨站对比", "对比项目", options, 0, False)
+        if not ok:
+            return
+        edits = {}
+        rows = self.selected()
+        if len(rows) == 1 and rows[0].get("URL"):
+            url = rows[0]["URL"]
+            target, ok = QInputDialog.getText(
+                self, "调整配对", url + "\n填入对方 URL 保存配对，留空沿用，输入 - 恢复自动")
+            if not ok:
+                return
+            if target.strip():
+                edits[url] = "" if target.strip() == "-" else target.strip()
+        self.service_view("compare sites", "跨站对比", destination=other,
+                          changes=edits, confirm=bool(edits))
 
     def history(self):
         rows = self.selected()

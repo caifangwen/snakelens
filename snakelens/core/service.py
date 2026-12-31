@@ -12,6 +12,7 @@ from snakelens.integrations import google_search
 from snakelens.integrations import model_manager
 
 VIEWS = dict(
+    compare="跨站对比",
     serpstats="SERP分布",
     languages="语言关系",
     quality="内容质量",
@@ -385,6 +386,24 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                     if r.status == "failed":
                         return r.fail(3, errors[0]["错误"])
                     r.metadata["exit_code"] = 6
+            if cmd == "compare sites":
+                from snakelens.reporting.cross import compare_sites
+                if q.destination not in projects() or path(q.destination) == file:
+                    raise ValueError("请选择另一个已有项目")
+                saved = db.get("跨站配对", {})
+                pairs = saved.get(q.destination, {}).copy()
+                if q.file:
+                    for item in read(q.file):
+                        pairs[item["URL"]] = item["对比页面"]
+                for url, other in q.changes.items():
+                    if other:
+                        pairs[url] = other
+                    else:
+                        pairs.pop(url, None)
+                data["跨站对比"] = list(compare_sites(db, DB(path(q.destination)), pairs))
+                if q.confirm and (q.file or q.changes):
+                    saved[q.destination] = pairs
+                    db.put("跨站配对", saved)
             rows = data[VIEWS[base]]
             if base == "coverage" and (target or q.prefix or q.page_type):
                 rows = [coverage([x for x in data["关键词分布"] if keep(x)])]

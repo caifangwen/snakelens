@@ -3,6 +3,7 @@ from snakelens.core.service import execute, Input, Result, root, path, DB, jobs
 from uuid import uuid4
 
 TOOLS = {
+    "compare_sites": "compare sites",
     "get_score_breakdown": "breakdown list",
     "near_duplicate_pages": "near list",
     "related_pages": "related list",
@@ -127,6 +128,12 @@ def server(read_only=False):
                 ),
             )
 
+        def sites(destination: str, project: str = "default", limit: int = 25,
+                  offset: int = 0, changes: dict[str, str] | None = None,
+                  confirm: bool = False) -> Result:
+            return execute(cmd, Input(project=project, destination=destination,
+                changes=changes or {}, confirm=confirm, limit=min(limit, 100), offset=offset))
+
         def periods(
             split_date: str,
             project: str = "default",
@@ -199,6 +206,7 @@ def server(read_only=False):
         if cmd.startswith("jobs") and cmd != "jobs list":
             return job
         return {
+            "compare sites": sites,
             "history compare": snapshots,
             "gsc compare": periods,
             "tasks create": tasks,
@@ -215,6 +223,7 @@ def server(read_only=False):
         ):
             continue
         note = {
+            "sites": "跨项目统一评分，confirm 保存手动配对。",
             "snapshots": "指定同一 URL 两个递增版本 ID，默认最近两版。",
             "periods": "按导入日期比较前后两个窗口。split_date 使用 YYYY-MM-DD，属于后期。",
             "get": "读取现有记录，最多100行。",

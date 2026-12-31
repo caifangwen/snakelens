@@ -36,6 +36,17 @@ class Audits(unittest.TestCase):
             ),
         )
 
+    def test_cross(self):
+        self.save(a, "<h1>Alpha</h1>")
+        own = self.db
+        self.db = DB(service.path("other"))
+        self.save(b, "<h1>Alpha</h1>")
+        self.db = own
+        params = dict(destination="other")
+        self.assertEqual(self.call("compare sites", **params)[0]["对比页面"], b)
+        self.call("compare sites", changes={a:b}, confirm=True, **params)
+        self.assertEqual(self.call("compare sites", **params)[0]["配对"], "手动")
+
     def call(self, cmd, **kwargs):
         result = service.execute(cmd, Input(**kwargs))
         self.assertFalse(result.errors, result.errors)

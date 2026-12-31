@@ -57,6 +57,7 @@ GROUPS = dict(
     opportunities="list",
     ai="list analyze",
     tasks="list create update verify",
+    compare="sites",
     history="list compare",
     report="export",
     jobs="list status result cancel pause resume retry",
@@ -284,6 +285,8 @@ def factory(cmd):
         enabled = {"project", "task_ids", "dry_run"}
     if cmd == "tasks create":
         enabled = {"project", "url", "dry_run"}
+    if cmd == "compare sites":
+        enabled |= {"destination", "changes", "file", "confirm"}
     if cmd == "history compare":
         enabled |= {"before", "after"}
     if cmd == "gsc compare":
