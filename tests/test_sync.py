@@ -38,6 +38,36 @@ class Replication(unittest.TestCase):
             sync(self.b,self.store,project=info["project"])
         self.assertEqual(state(self.b),{})
 
+    def test_dav(self):
+        from http.server import BaseHTTPRequestHandler,HTTPServer
+        from threading import Thread
+        from snakelens.sync.webdav import WebDAV
+        objects={}
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self,data):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(data)
+            def do_PUT(self):
+                objects[self.path]=self.rfile.read(int(self.headers["Content-Length"]))
+                self.answer(b"")
+            def do_GET(self):
+                self.answer(objects[self.path])
+            def do_PROPFIND(self):
+                entries="".join(f"<href>{k}</href>" for k in objects)
+                self.answer(('<multistatus xmlns="DAV:">'+entries+'</multistatus>').encode())
+        with HTTPServer(("127.0.0.1",0),Handler) as srv:
+            Thread(target=srv.serve_forever,daemon=True).start()
+            try:
+                remote=WebDAV(f"http://127.0.0.1:{srv.server_port}/folder","test","temporary")
+                info=sync(self.a,remote)
+                sync(self.b,remote,project=info["project"])
+                self.assertEqual(self.a.get("关键词映射"),self.b.get("关键词映射"))
+            finally:
+                srv.shutdown()
+        with self.assertRaises(ValueError):
+            WebDAV("http://example.org/","user","test")
+
     def test_full(self):
         self.a.save(self.url,"abc"*400,"",dict(URL=self.url))
         x=sync(self.a,self.store,"完整")

@@ -15,10 +15,22 @@ class SyncPanel(QDialog):
         self.resize(580,320)
         form=QFormLayout(self)
         info=state(DB(path(self.project)))
+        self.backend=QComboBox()
+        self.backend.addItems(["文件夹","WebDAV"])
+        form.addRow("同步服务",self.backend)
         self.directory=QLineEdit()
+        self.directory.setPlaceholderText("本地目录或现有 WebDAV HTTPS 目录")
         choose=QPushButton("选择同步文件夹")
         choose.clicked.connect(self.choose)
         form.addRow(choose,self.directory)
+        self.user=QLineEdit()
+        self.password=QLineEdit()
+        self.password.setEchoMode(QLineEdit.Password)
+        form.addRow("账号",self.user)
+        form.addRow("应用密码（仅本次）",self.password)
+        test=QPushButton("测试连接")
+        test.clicked.connect(self.test_connection)
+        form.addRow(test)
         self.pid=QLineEdit(info.get("project",""))
         self.pid.setPlaceholderText("首次发布留空，接收时填写另一台电脑的工程 ID")
         form.addRow("工程 ID",self.pid)
@@ -43,7 +55,17 @@ class SyncPanel(QDialog):
         if folder:
             self.directory.setText(folder)
 
+    def test_connection(self):
+        try:
+            count=len(self.store().names())
+            QMessageBox.information(self,"连接成功",f"读取到 {count} 个同步对象")
+        except Exception as exc:
+            QMessageBox.warning(self,"连接失败",str(exc))
+
     def store(self):
+        if self.backend.currentText()=="WebDAV":
+            from snakelens.sync.webdav import WebDAV
+            return WebDAV(self.directory.text(),self.user.text(),self.password.text())
         return Folder(self.directory.text())
 
     def versions(self):
