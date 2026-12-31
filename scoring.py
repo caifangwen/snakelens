@@ -44,6 +44,22 @@ for names, parts, weights in [
 TARGET = {
     "核心": "Title,H1,正文",
     "Primary": "Title,H1,正文",
+    "辅助": "H2,正文,FAQ",
+    "产品": "H1,Title,短描述,卡片",
+    "属性": "属性,规格,特点,短描述",
+    "行业": "应用,案例,行业,正文",
+    "地域": "地址,服务范围,正文",
+    "品牌": "Title,H1,品牌,正文",
+    "信息": "导言,H2,正文",
+    "长尾": "H2,H3,正文,FAQ",
+    "对比": "规格,H2,结论,对比",
+    "商业": "Title,选型,价格,CTA",
+    "交易": "价格,CTA,采购信息,短描述",
+    "采购": "采购信息,CTA,价格,正文",
+    "语义": "正文,导言,长描述",
+    "型号": "型号,规格,H1",
+    "技术参数": "规格,型号,属性",
+    "应用场景": "应用,案例",
     "规格": "规格,型号",
     "问题": "FAQ,H2,H3",
     "应用": "应用",
@@ -85,6 +101,23 @@ STRUCTURE = {
     "产品列表": ("H1", "卡片", "列表"),
     "博客": ("导言", "H2", "正文"),
 }
+from profiles import FIELDS, relevant
+
+for _kind in FIELDS:
+    if _kind in ("待确认", "未测"):
+        continue
+    _zones = relevant(_kind)
+    STRUCTURE.setdefault(_kind, tuple(dict.fromkeys(["H1", *_zones[:3]])))
+    if _kind not in WEIGHTS:
+        WEIGHTS[_kind] = [0, 0, 0, 25, 15, 50, 10, 0]
+        NEED[_kind] = " ".join(STRUCTURE[_kind])
+    PAGE_TARGETS.setdefault(
+        _kind,
+        {
+            "核心": ",".join(["Title", "H1", *_zones[:2]]),
+            "辅助": ",".join([*_zones, "正文"]),
+        },
+    )
 ALIASES = {
     "Primary": "核心",
     "主词": "核心",
@@ -95,6 +128,12 @@ ALIASES = {
     "次要关键词": "辅助",
     "型号": "型号",
     "Model": "型号",
+    "Brand": "品牌",
+    "Long-tail": "长尾",
+    "Industry": "行业",
+    "Service": "服务",
+    "Attribute": "属性",
+    "Transactional": "交易",
     "Specification": "规格",
     "采购": "采购",
     "Procurement": "采购",
@@ -328,9 +367,13 @@ def audit(p, rows, c):
     }
     problems = [x for x, y in checks.items() if y]
     required = c.get("必需", {}).get(k, NEED.get(k, "")).split()
+    if p.get("档案提取"):
+        from profiles import EXTRA
+
+        required = [z for z in required if z not in EXTRA or z in a]
     missing = [x for x in required if not a.get(x)]
     weights = c["权重"].get(u, c["权重"].get(k, WEIGHTS.get(k)))
-    primary = lambda x: ALIASES.get(x["类别"], x["类别"]) == "核心"
+    primary = lambda x: (x.get("角色") or ALIASES.get(x["类别"], x["类别"])) == "核心"
     cov = lambda b: coverage([x for x in rows if primary(x) == b])["加权覆盖率"]
     intents = [
         x["意图"] == p["意图"]
@@ -338,12 +381,18 @@ def audit(p, rows, c):
         if x.get("意图") and p["意图"] and x["状态"] != "不适用"
     ]
     structure = STRUCTURE.get(k, ("正文", "H2"))
+    if p.get("档案提取"):
+        structure = [z for z in structure if z not in EXTRA or z in a]
     values = [
         cov(True),
         cov(False),
         100 * sum(intents) / len(intents) if intents else None,
         100 * (1 - len(missing) / len(required)) if required else None,
-        100 * sum(bool(a.get(z)) for z in structure) / len(structure),
+        (
+            100 * sum(bool(a.get(z)) for z in structure) / len(structure)
+            if structure
+            else None
+        ),
         100 * (1 - len(problems) / len(checks)),
         100 * any(x["内部"] and x["锚文本"] for x in p["链接"]),
         100 * bool(a["作者"] or a["CTA"] or a["案例"]),

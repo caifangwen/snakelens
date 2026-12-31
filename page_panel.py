@@ -1,3 +1,4 @@
+import json
 from collections import Counter
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (
@@ -37,7 +38,14 @@ COLUMN_SETS = {
 }
 
 
+from profiles import FIELDS, columns
+from view_schema import SCHEMA
+
+COLUMN_SETS.update(SCHEMA)
+
+
 def setup(w, box):
+    w.profile = ""
     w.types = QTreeWidget()
     w.types.setHeaderLabels(["页面类型", "页数"])
     w.types.setRootIsDecorated(False)
@@ -50,7 +58,7 @@ def setup(w, box):
     w.types.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     box.addWidget(w.types)
     w.types.currentItemChanged.connect(lambda item, prev: select(w, item))
-    w.types.itemClicked.connect(lambda item, col: select(w, item))
+
     w.type_source = None
 
 
@@ -61,7 +69,26 @@ def select(w, item):
     if w.view_name not in LAYOUT:
         workbench.choose(w, "页面布局")
     combo = w.archive_filters["页面类型"]
+    if combo.findText(kind) < 0:
+        combo.addItem(kind)
+    w.store_columns()
+    w.profile = kind
     combo.setCurrentIndex(max(0, combo.findText(kind)))
+    w.table.sortByColumn(-1, Qt.AscendingOrder)
+    w.grid.beginResetModel()
+    w.grid.keys = columns(kind)
+    w.grid.endResetModel()
+    for i, k in enumerate(w.grid.keys):
+        w.table.showColumn(i)
+        w.table.setColumnWidth(i, workbench.width(k))
+    state = w.settings.value("dense/headers/" + w.view_name + "/" + kind)
+    if state and w.settings.value(
+        "dense/schema/" + w.view_name + "/" + kind
+    ) == json.dumps(w.grid.keys):
+        w.table.horizontalHeader().restoreState(state)
+    with QSignalBlocker(w.types):
+        w.types.setCurrentItem(item)
+    w.type_settings.setVisible(kind in FIELDS and kind not in ("未测", "待确认"))
     w.filter_count()
     if w.proxy.rowCount() and not w.table.currentIndex().isValid():
         w.table.selectRow(0)
@@ -74,26 +101,7 @@ def sync(w, name):
             w.type_source = source
             w.types.clear()
             counts = Counter(x["页面类型"] for x in source)
-            order = [
-                "产品",
-                "产品分类",
-                "产品列表",
-                "博客",
-                "首页",
-                "博客分类",
-                "博客列表",
-                "服务",
-                "服务列表",
-                "解决方案",
-                "应用",
-                "案例",
-                "关于",
-                "联系",
-                "FAQ",
-                "政策",
-                "待确认",
-                "未测",
-            ]
+            order = list(FIELDS)
             labels = {
                 "产品": "产品详情页",
                 "产品分类": "产品分类页",
@@ -103,11 +111,7 @@ def sync(w, name):
                 "关于": "关于我们",
                 "联系": "联系我们",
             }
-            for k in (
-                [""]
-                + [i for i in order if counts[i]]
-                + sorted(set(counts) - set(order))
-            ):
+            for k in [""] + order + sorted(set(counts) - set(order)):
                 item = QTreeWidgetItem(
                     w.types,
                     [
@@ -136,11 +140,11 @@ def populate(w, row, model):
         w.panels,
         ("词条明细", "评分明细"),
         (
-            "关键词 词类 判断 命中 Title H1 正文 Meta ALT 目标区域 命中区域 证据",
+            "关键词 词类 角色 判断 命中 目标区域 命中区域 意图 权重 类型依据 Title H1 正文 Meta ALT 证据",
             "评分项 权重 百分制 计入总分 规则 证据 建议",
         ),
         (
-            [182, 55, 100, 43, 45, 35, 43, 45, 40, 135, 100, 190],
+            [182, 65, 55, 105, 45, 160, 135, 85, 50, 140, 45, 35, 43, 45, 40, 190],
             [80, 50, 60, 75, 185, 200, 170],
         ),
     ):
@@ -184,8 +188,24 @@ def import_options(parent, path):
     url = QComboBox()
     form.addRow("目标网址列", url)
     box.addWidget(QLabel("只勾选关键词列。未勾选的列不会生成关键词。"))
+    from scoring import ALIASES, TARGET
+
     columns = QListWidget()
+    categories = {}
+    box.addWidget(QLabel("选中列后在下方指定词类。单列关键词可沿用每行的类别。"))
     box.addWidget(columns)
+    picker = QComboBox()
+    picker.addItems(["按行读取"] + [k for k in TARGET if k != "Primary"])
+    box.addWidget(picker)
+    columns.currentTextChanged.connect(
+        lambda key: picker.setCurrentText(categories.get(key, "辅助"))
+    )
+
+    def change_cat(value):
+        if columns.currentItem():
+            categories[columns.currentItem().text()] = value
+
+    picker.activated.connect(lambda _: change_cat(picker.currentText()))
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
@@ -210,6 +230,7 @@ def import_options(parent, path):
                 url.setCurrentText(candidate)
                 break
         columns.clear()
+        categories.clear()
         for k in keys:
             item = QListWidgetItem(k, columns)
             auto = (
@@ -218,6 +239,12 @@ def import_options(parent, path):
                 and "关键词" not in keys
             )
             item.setCheckState(Qt.Checked if auto else Qt.Unchecked)
+            raw = k.removesuffix(" Keyword")
+            cat = ALIASES.get(raw, raw)
+            categories[k] = (
+                "按行读取" if k == "关键词" else cat if cat in TARGET else "辅助"
+            )
+        columns.setCurrentRow(0)
         refresh()
 
     if "逐 URL 规划" in sheets:
@@ -231,7 +258,7 @@ def import_options(parent, path):
             tabs.currentText() if sheets else None,
             url.currentText(),
             {
-                columns.item(i).text(): columns.item(i).text().removesuffix(" Keyword")
+                columns.item(i).text(): categories[columns.item(i).text()]
                 for i in range(columns.count())
                 if columns.item(i).checkState() == Qt.Checked
             },

@@ -180,7 +180,13 @@ def extract(url, html, c, manual):
             )
         )
     a["锚文本"] = "\n".join(l["锚文本"] for l in links)
-    custom = c["区域"].get(kind, {})
+    from profiles import EXTRA, FIELDS, extra
+
+    a.update(extra(s, kind, url))
+    custom = {
+        **{k: EXTRA[k] for k in FIELDS.get(kind, []) if k in EXTRA},
+        **c["区域"].get(kind, {}),
+    }
     for k, css in {**AREAS, **custom}.items():
         a[k] = (
             "\n".join(x.xpath("string(.)").get() for x in sel.xpath(css[6:]))

@@ -140,7 +140,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             c = {**DEFAULT, **db.get("配置", {})}
             if cmd == "project create":
                 if q.url and not c["站点"]:
-                    db.put("配置", dict(c, 站点=clean(q.url)))
+                    db.put("配置", dict(c, 站点=clean(q.url), 单站=True))
                 r.data = [dict(project_id=q.project)]
                 return r
             if cmd.startswith("schedule "):

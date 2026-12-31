@@ -38,6 +38,24 @@ class DB:
         return json.loads(rows[0][0]) if rows else ([] if default is None else default)
 
     def put(self, k, x):
+        if k in ("关键词映射", "GSC", "竞品", "人工", "配置"):
+            from sites import check, host
+
+            cfg = self.get("配置", {})
+            if cfg.get("单站"):
+                site = cfg["站点"]
+                if k == "配置":
+                    if not x.get("单站") or host(x.get("站点", "")) != host(site):
+                        raise ValueError("独立工程不可变更绑定域名")
+                else:
+                    check(
+                        site,
+                        (
+                            x
+                            if k == "人工"
+                            else (r.get("本站" if k == "竞品" else "URL") for r in x)
+                        ),
+                    )
         self.sql("replace into records values(?,?)", k, dump(x))
 
     def save(self, url, raw, dom, data):

@@ -68,11 +68,13 @@ def change(db, action, ids, target="", fields=None, report=None):
             raise ValueError("规划版本已变化，请刷新")
         if action == "edit":
             if not fields or set(fields) - set(
-                "类别 意图 优先级 权重 目标区域 模式 审核 备注 变体".split()
+                "角色 类别 意图 优先级 权重 目标区域 模式 审核 备注 变体".split()
             ):
                 raise ValueError("不支持的编辑字段")
             for r in selected:
                 r.update(fields)
+                if "类别" in fields:
+                    r["类型依据"] = "人工确认"
         elif action in ("move", "copy"):
             u = clean(target)
             if action == "copy":

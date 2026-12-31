@@ -85,13 +85,25 @@ def build(db, reparse=False, progress=lambda value: None):
         if idx % 10 == 0:
             progress(dict(stage="页面分析", pages=idx, total_pages=len(pages)))
         if "错误" not in p:
-            if reparse:
+            if p.get("档案提取"):
+                if manual.get(u, {}).get("类型"):
+                    from analysis import intent
+
+                    p.update(依据="手工", 置信度=100, 意图=intent(manual[u]["类型"]))
+                p.update(
+                    {
+                        k: v
+                        for k, v in manual.get(u, {}).items()
+                        if k in ("类型", "意图") and v
+                    }
+                )
+            elif reparse:
                 plan = mapping[u]
                 reusable = not any(x.get("模式") == "语义" for x in plan)
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-5",
+                            "extract-6",
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,

@@ -12,6 +12,8 @@ from contextlib import nullcontext
 
 DEFAULT = dict(
     站点="",
+    单站=False,
+    类型抓取={},
     网站类型="",
     语言="",
     地区="",
@@ -151,6 +153,10 @@ class Client:
 
     def fetch(self, url, conditional=None):
         for step in range(8):
+            if self.c.get("单站"):
+                from sites import check
+
+                check(self.c["站点"], [url])
             for n in range(self.c["重试"] + 1):
                 try:
                     s, h, b = self.request(
@@ -186,7 +192,7 @@ class Client:
             else:
                 yield clean(loc)
 
-    def render(self, url, html):
+    def render(self, url, html, selector=""):
         from playwright.sync_api import sync_playwright
 
         c = self.c
@@ -235,8 +241,15 @@ class Client:
             page.route_web_socket("**/*", lambda ws: ws.close())
             page.set_default_timeout(c["超时"] * 1000)
             page.goto(url, wait_until="domcontentloaded")
-            if c["等待CSS"]:
-                page.wait_for_selector(c["等待CSS"])
+            if c["等待CSS"] and selector == c["等待CSS"]:
+                page.wait_for_selector(selector)
+            elif selector:
+                from playwright.sync_api import TimeoutError as RenderTimeout
+
+                try:
+                    page.wait_for_selector(selector, state="attached", timeout=2500)
+                except RenderTimeout:
+                    pass
             page.wait_for_timeout(c["等待毫秒"])
             return page.content()
 
@@ -247,6 +260,10 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
         urls = list(client.sitemap(clean(urls[0]), set()))
     if urls:
         seeds = list(dict.fromkeys(clean(x) for x in urls))
+        if c.get("单站"):
+            from sites import check
+
+            check(c["站点"], seeds)
         db.reset_queue(seeds)
     width = c.get("并发", 1)
     if type(width) is not int or not 1 <= width <= 8:
@@ -308,24 +325,37 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
             if s != 200 or "html" not in h.get("Content-Type", "html").lower():
                 raise ValueError("非 HTML 或 HTTP " + str(s))
             raw = raw or UnicodeDammit(b, is_html=True).unicode_markup
+            from profiles import wait_for
+            from bs4 import BeautifulSoup
+
+            manual = db.get("人工", {}).get(url, {})
+            initial = extract(final, raw, c, manual)
+            kind = initial["类型"]
+            rule = c.get("类型抓取", {}).get(kind, {})
+            mode = rule.get("模式") or c["模式"]
+            selector = rule.get("等待CSS") or c["等待CSS"] or wait_for(kind)
+            data["抓取策略"] = kind + " · " + mode + " · " + selector
             if (
-                c["模式"] == "动态"
-                or c["模式"] == "自动"
-                and len(
-                    re.sub(
-                        "<[^>]+>", "", re.sub("(?is)<script.*?</script>", "", raw)
-                    ).strip()
+                mode == "动态"
+                or mode == "自动"
+                and (
+                    not BeautifulSoup(raw, "lxml").select_one(selector)
+                    or len(
+                        re.sub(
+                            "<[^>]+>", "", re.sub("(?is)<script.*?</script>", "", raw)
+                        ).strip()
+                    )
+                    < 100
                 )
-                < 100
             ):
                 with client.browsers:
-                    dom = client.render(final, raw)
+                    dom = client.render(final, raw, selector)
             data["渲染"] = bool(dom)
-            data.update(extract(final, dom or raw, c, db.get("人工", {}).get(url, {})))
+            data.update(extract(final, dom, c, manual) if dom else initial)
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
             if previous and previous.get("哈希"):
                 data["内容变化"] = data["哈希"] != previous["哈希"]
-            if d < c["深度"]:
+            if d < rule.get("深度", c["深度"]):
                 for link in data["链接"]:
                     x = link["目标"]
                     if (

@@ -86,7 +86,7 @@ class Grid(QAbstractTableModel):
             return Qt.AlignRight | Qt.AlignVCenter
         if i.isValid() and role == Qt.DisplayRole:
             v = self.rows[i.row()].get(self.keys[i.column()])
-            if self.keys[i.column()] in ("命中率", "位置命中率") and v is not None:
+            if self.keys[i.column()].endswith("命中率") and v is not None:
                 return f"{v:.1f}%"
             if (
                 self.keys[i.column()].endswith("覆盖率")
@@ -178,6 +178,8 @@ class Window(QMainWindow):
             (
                 "抓取",
                 {
+                    "抓取当前分类的可见页面": self.crawl_visible,
+                    "修正选中页面类型": self.set_page_type,
                     "从文件抓取": lambda: self.import_file("列表"),
                     "解析 Sitemap 并抓取": lambda: self.crawl("站点地图"),
                     "继续未完成队列": lambda: self.load("续抓", []),
@@ -291,6 +293,10 @@ class Window(QMainWindow):
         filters.setContentsMargins(3, 4, 5, 4)
         filters.setSpacing(4)
         filters.addWidget(self.heading)
+        self.type_settings = QPushButton("本类抓取与评分")
+        self.type_settings.clicked.connect(self.profile_settings)
+        self.type_settings.hide()
+        filters.addWidget(self.type_settings)
         filters.addStretch()
         self.find.setClearButtonEnabled(True)
         QShortcut(QKeySequence.Find, self, activated=self.find.setFocus)
@@ -423,13 +429,16 @@ class Window(QMainWindow):
 
     def store_columns(self):
         if self.view_name and self.grid.keys:
+            key = self.view_name + (
+                "/" + self.profile
+                if getattr(self, "profile", "") and self.view_name in page_panel.LAYOUT
+                else ""
+            )
             self.settings.setValue(
-                "dense/headers/" + self.view_name,
+                "dense/headers/" + key,
                 self.table.horizontalHeader().saveState(),
             )
-            self.settings.setValue(
-                "dense/schema/" + self.view_name, json.dumps(self.grid.keys)
-            )
+            self.settings.setValue("dense/schema/" + key, json.dumps(self.grid.keys))
 
     def switch_project(self, name):
         self.data = {}
@@ -474,6 +483,13 @@ class Window(QMainWindow):
 
     def finish(self):
         self.busy = False
+        if getattr(self, "pending_profile", "") and self.view_name in page_panel.LAYOUT:
+            for i in range(self.types.topLevelItemCount()):
+                item = self.types.topLevelItem(i)
+                if item.data(0, Qt.UserRole) == self.pending_profile:
+                    self.types.setCurrentItem(item)
+                    break
+        self.pending_profile = ""
         self.controls(False)
         self.project.setEnabled(True)
         self.menuBar().setEnabled(True)
@@ -485,6 +501,7 @@ class Window(QMainWindow):
 
     def load(self, op="", arg=None):
         name = self.project.currentText()
+        self.pending_profile = getattr(self, "profile", "") if op else ""
         self.start(lambda log, control: desktop(name, op, arg, log, control))
 
     def ready(self, data):
@@ -499,6 +516,8 @@ class Window(QMainWindow):
             self.nav.setCurrentItem(self.nav.findItems(name, Qt.MatchExactly)[0])
             self.display(name)
             return
+        if data["项目配置"][0].get("单站") and "页面布局" in data:
+            data = {"页面布局": data["页面布局"], **data}
         if "实测概览" in data and not data.get("页面清单"):
             end = list(data).index("实测页面原文") + 1
             visible = list(data)[:end] + [
@@ -637,6 +656,8 @@ class Window(QMainWindow):
         self.detail.clear()
         self.table.sortByColumn(-1, Qt.AscendingOrder)
         self.store_columns()
+        self.profile = ""
+        self.type_settings.hide()
         self.view_name = name
         self.grid = Grid(self.data.get(name, []))
         self.grid.dark = self.dark
@@ -646,7 +667,11 @@ class Window(QMainWindow):
             widget.blockSignals(True)
             widget.clear()
             if (
-                ("实测概览" in self.data or layout_page)
+                (
+                    "实测概览" in self.data
+                    or layout_page
+                    or name in ("关键词映射", "关键词库", "关键词分布")
+                )
                 and key in self.grid.keys
                 and name != "实测概览"
             ):
@@ -738,6 +763,58 @@ class Window(QMainWindow):
                 )
             )
 
+    def crawl_visible(self):
+        if self.view_name not in page_panel.LAYOUT or not self.profile:
+            return self.failed("请先在左侧选择页面类型")
+        urls = [
+            self.grid.rows[self.proxy.mapToSource(self.proxy.index(i, 0)).row()]["URL"]
+            for i in range(self.proxy.rowCount())
+        ]
+        if not urls:
+            return self.failed("当前分类没有可抓取页面")
+        limit = self.data["项目配置"][0]["上限"]
+        if (
+            QMessageBox.question(
+                self,
+                "分类抓取",
+                f"{self.profile} · {len(urls)} 个 URL，单次上限 {limit} 页。将替换当前队列并保存新版本。",
+            )
+            == QMessageBox.Yes
+        ):
+            self.load("抓取", urls)
+
+    def set_page_type(self):
+        from profiles import FIELDS
+
+        if self.view_name not in page_panel.LAYOUT or not self.selected():
+            return self.failed("请在页面布局选择需要修正的行")
+        kind, ok = QInputDialog.getItem(
+            self,
+            "页面分类",
+            "应用到选中的页面",
+            ["恢复自动识别"] + list(FIELDS)[:-2],
+            0,
+            False,
+        )
+        if ok:
+            import copy
+
+            rules = copy.deepcopy(self.data["人工规则"][0])
+            for row in self.selected():
+                entry = rules.setdefault(row["URL"], {})
+                if kind == "恢复自动识别":
+                    entry.pop("类型", None)
+                else:
+                    entry["类型"] = kind
+            self.load("人工", rules)
+
+    def profile_settings(self):
+        from profile_editor import configure
+
+        config = configure(self, self.profile, self.data["项目配置"][0])
+        if config:
+            self.load("配置", config)
+
     def new(self, source=None):
         if isinstance(source, bool):
             source = None
@@ -749,6 +826,15 @@ class Window(QMainWindow):
                     raise ValueError("名称已存在")
                 if source:
                     DB(source).backup(dest)
+                else:
+                    site, ok = QInputDialog.getText(
+                        self, "独立网站", "网站域名（例如 example.com）"
+                    )
+                    if not ok:
+                        return
+                    from sites import initialize
+
+                    initialize(dest, site.strip())
                 self.project.addItem(name)
                 self.project.setCurrentText(name)
             except Exception as e:
@@ -810,7 +896,40 @@ class Window(QMainWindow):
 
                     params = page_panel.import_options(self, f)
                     if params:
-                        self.load("选列导入", (f, *params))
+                        from files import mapped_rows
+                        from sites import split_plan, host
+
+                        groups = split_plan(list(mapped_rows(f, *params)))
+                        cfg = self.data["项目配置"][0]
+                        if (
+                            len(groups) > 1
+                            or not cfg.get("单站")
+                            or host(cfg["站点"]) not in groups
+                        ):
+                            preview = "\n".join(
+                                f"{k}   {len(v)} 条" for k, v in groups.items()
+                            )
+                            if (
+                                QMessageBox.question(
+                                    self,
+                                    "按域名拆分",
+                                    "创建或追加到下列域名工程，已有词条保留。\n"
+                                    + preview,
+                                )
+                                == QMessageBox.Yes
+                            ):
+                                from sites import distribute
+
+                                names = distribute(groups)
+                                for name in names:
+                                    if self.project.findText(name) < 0:
+                                        self.project.addItem(name)
+                                if self.project.currentText() == names[0]:
+                                    self.load()
+                                else:
+                                    self.project.setCurrentText(names[0])
+                        else:
+                            self.load("选列导入", (f, *params))
                 except Exception as e:
                     self.failed(str(e))
             else:
@@ -1018,15 +1137,31 @@ class Window(QMainWindow):
                 self,
                 "批量修改",
                 "选择字段",
-                "类别 意图 优先级 权重 目标区域 模式 审核 备注 变体".split(),
+                "类别 角色 意图 优先级 权重 目标区域 模式 审核 备注 变体".split(),
                 0,
                 False,
             )
             if not ok:
                 return
-            value, ok = QInputDialog.getText(
-                self, "批量修改", f"设置 {len(selected)} 条记录的 {k}"
-            )
+            if k in ("角色", "类别"):
+                from scoring import TARGET
+
+                value, ok = QInputDialog.getItem(
+                    self,
+                    "修改规划",
+                    k,
+                    (
+                        ["核心", "辅助"]
+                        if k == "角色"
+                        else [z for z in TARGET if z != "Primary"]
+                    ),
+                    0,
+                    k == "类别",
+                )
+            else:
+                value, ok = QInputDialog.getText(
+                    self, "批量修改", f"设置 {len(selected)} 条记录的 {k}"
+                )
             if not ok:
                 return
             changes[k] = value

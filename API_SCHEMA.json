@@ -4,7 +4,7 @@
     "properties": {
       "project": {
         "default": "default",
-        "pattern": "^[\\w -]{1,64}$",
+        "pattern": "^[\\w -][\\w .-]{0,62}[\\w -]$|^[\\w-]$",
         "title": "Project",
         "type": "string"
       },

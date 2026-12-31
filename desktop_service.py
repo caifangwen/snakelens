@@ -37,6 +37,14 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                 )
             ):
                 raise ValueError("价格格式为 [输入单价, 输出单价]")
+            for rule in c["类型抓取"].values():
+                if (
+                    not isinstance(rule, dict)
+                    or rule.get("模式", "") not in ("", "静态", "动态", "自动")
+                    or type(rule.get("深度", 0)) != int
+                    or not 0 <= rule.get("深度", 0) <= 100
+                ):
+                    raise ValueError("请检查类型抓取模式和深度")
             db.put(op, c)
         elif op == "人工":
             if not isinstance(arg, dict) or not all(
@@ -97,6 +105,14 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             urls = [x["URL"] for x in read(arg)] if op == "列表" else arg
             run(db, urls, c, log, control, op == "站点地图")
         data = build(db, True)
+        data["关键词库"] = [
+            dict(
+                x,
+                角色=x.get("角色") or ("核心" if x.get("类别") == "核心" else "辅助"),
+                权重=x.get("权重") or 1,
+            )
+            for x in data["关键词分布"]
+        ]
         data["后台任务"] = jobs.query("list", Input(project=project))
         data["项目配置"] = [c]
         data["人工规则"] = [db.get("人工", {})]
@@ -112,4 +128,17 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             data["最新页面布局" if archived else "页面布局"] = make_layout(
                 data["页面清单"], data["关键词分布"], scores
             )
+        from profiles import enrich
+
+        if "页面布局" in data or "最新页面布局" in data:
+            layouts = data.get("页面布局", data.get("最新页面布局"))
+            enrich(data, layouts)
+            manual = db.get("人工", {})
+            for row in layouts:
+                override = manual.get(row["URL"], {}).get("类型")
+                if override:
+                    row["页面类型"] = override
+        if c.get("单站"):
+            data["原实测明细"] = db.get("原实测明细")
+            data["实测页面原文"] = db.get("实测页面原文")
         return {**archived, **data, "类型规则": templates(c)}

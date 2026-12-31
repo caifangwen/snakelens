@@ -128,7 +128,7 @@ def read(path, sheet=None, header_only=False):
 
 
 KEYWORD_COLUMNS = set(
-    "核心 辅助 次要 规格 问题 商业 采购 交易 分类 型号 属性 服务 行业 应用 信息 长尾 品牌 地域 对比 主词 次词 主关键词 次要关键词 Primary Secondary Commercial Procurement Transactional Category Model Specification Attribute Service Industry Application Informational Question Long-tail Brand".split()
+    "产品 语义 技术参数 应用场景 核心 辅助 次要 规格 问题 商业 采购 交易 分类 型号 属性 服务 行业 应用 信息 长尾 品牌 地域 对比 主词 次词 主关键词 次要关键词 Primary Secondary Commercial Procurement Transactional Category Model Specification Attribute Service Industry Application Informational Question Long-tail Brand".split()
 )
 
 
@@ -143,15 +143,20 @@ def mapped_rows(path, sheet, url_key, selected):
             raw = row.get(key, "")
             if not raw:
                 continue
-            if key == "关键词":
+            if key == "关键词" or cat == "按行读取":
                 yield {
                     **{
                         k: row[k]
-                        for k in "类别 意图 权重 目标区域 变体 模式 审核 来源 备注 优先级".split()
+                        for k in "角色 类别 意图 权重 目标区域 变体 模式 审核 来源 备注 优先级".split()
                         if row.get(k)
                     },
                     "URL": url,
                     "关键词": raw,
+                    "类别": (
+                        (row.get("类别") or "核心")
+                        if cat in ("关键词", "按行读取")
+                        else cat
+                    ),
                 }
             else:
                 for term in re.split(

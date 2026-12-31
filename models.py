@@ -6,7 +6,9 @@ from store import now
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    project: str = Field(default="default", pattern=r"^[\w -]{1,64}$")
+    project: str = Field(
+        default="default", pattern=r"^[\w -][\w .-]{0,62}[\w -]$|^[\w-]$"
+    )
     url: str = ""
     urls: list[str] = []
     keywords: list[str] = []

@@ -25,7 +25,9 @@ RECOMMENDED = {
     "FAQ": "15–30",
     "政策": "0",
 }
-COLUMNS = "URL 主关键词 次要关键词 命中率 已命中 可测 规划 SEO评分 页面类型 未命中词 位置命中率 域名 状态".split()
+from profiles import columns, wait_for
+
+COLUMNS = columns("")
 GOOD = {"精确覆盖", "变体覆盖", "人工确认覆盖"}
 
 
@@ -36,6 +38,11 @@ def templates(config):
         result.append(
             dict(
                 页面类型=kind,
+                抓取模式=config.get("类型抓取", {}).get(kind, {}).get("模式")
+                or config.get("模式"),
+                等待区域=config.get("类型抓取", {}).get(kind, {}).get("等待CSS")
+                or config.get("等待CSS")
+                or wait_for(kind),
                 布局参考=RECOMMENDED.get(kind, ""),
                 主词区域=target_for(kind, "核心"),
                 次词区域=target_for(kind, "辅助"),
@@ -111,7 +118,7 @@ def make_layout(pages, terms, scores, archived=False):
         for x in groups[u]:
             k = x["关键词"]
             cat = x.get("类别") or "核心"
-            primary = ALIASES.get(cat, cat) == "核心"
+            primary = (x.get("角色") or ALIASES.get(cat, cat)) == "核心"
             if archived:
                 hit = x["命中"]
                 target, found = score.get("位置", {}).get(k, ("", ""))
@@ -131,7 +138,11 @@ def make_layout(pages, terms, scores, archived=False):
             words.append(
                 dict(
                     关键词=k,
-                    词类="主词" if primary else cat,
+                    词类=ALIASES.get(cat, cat),
+                    角色=x.get("角色") or ("核心" if primary else "辅助"),
+                    意图=x.get("意图"),
+                    权重=x.get("权重") or 1,
+                    类型依据=x.get("类型依据"),
                     判断=label,
                     命中=hit,
                     目标区域=target,
@@ -153,8 +164,11 @@ def make_layout(pages, terms, scores, archived=False):
         result.append(
             dict(
                 URL=u,
-                主关键词=join(x for x in words if x["词类"] == "主词"),
-                次要关键词=join(x for x in words if x["词类"] != "主词"),
+                关键词布局=" ｜ ".join(
+                    "【" + w["词类"] + "】" + w["关键词"] for w in words
+                ),
+                主关键词=join(x for x in words if x["角色"] == "核心"),
+                次要关键词=join(x for x in words if x["角色"] != "核心"),
                 命中率=round(hits * 100 / len(valid), 1) if valid else None,
                 已命中=hits if valid else None,
                 可测=len(valid),
