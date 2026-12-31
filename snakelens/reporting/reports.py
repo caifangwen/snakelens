@@ -73,6 +73,7 @@ def build(db, reparse=False, progress=lambda value: None):
     ) in "页面清单 内容区域 审计评分 技术问题 结构化数据 关键词分布 覆盖率 缺失词 堆砌线索 搜索意图 蚕食线索 链接 网站架构 重复内容 主题集群 内容缺口 竞品对比 搜索表现 优化机会 历史记录".split():
         r[k] = []
     rivals = {x["URL"] for x in competitors}
+    rows = list(rows)
     mapping = group(rows, "URL")
     inbound = Counter()
     duplicates = defaultdict(list)
@@ -226,6 +227,8 @@ def build(db, reparse=False, progress=lambda value: None):
             )
         )
     db.cache_write(writes)
+    from snakelens.keywords import groups as keyword_groups
+    context = keyword_groups.apply(r,c,pages,rows,rivals,progress)
     for idx, row in enumerate(rows):
         if idx % 25 == 0:
             progress(dict(stage="关键词检测", keywords=idx, total_keywords=len(rows)))
@@ -312,6 +315,7 @@ def build(db, reparse=False, progress=lambda value: None):
                     冲突=actual != x["意图"] if actual else None,
                 )
             )
+    keyword_groups.summarize(r,c,pages,context,progress)
     r["辅助词落点"] = placements(r["关键词分布"],pages,texts,rivals)
     r["辅助词分布"] = term_summary(r["辅助词落点"])
     texts.clear()

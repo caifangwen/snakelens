@@ -247,6 +247,7 @@ def finish_open(w):
 def seeds(data, mode, selected=(), profile=""):
     cfg = data["项目配置"][0]
     plan = [r.get("URL") for r in data.get("关键词映射", [])]
+    plan.extend(r["URL"] for r in data.get("词组明细",[]) if r["策略"]=="要求覆盖")
     pages = data.get("最新页面布局", data.get("页面布局", []))
     source = {
         "规划 URL 审计": plan,
@@ -702,6 +703,9 @@ def guide(w):
             w.filter_archive()
 
         actions = [("清除筛选", clear)]
+    elif name in ("词组明细","词组分布"):
+        state,info="缺少数据","请先添加词组，核对页面类型、URL 范围和启用状态。逐页规划优先。"
+        actions=[("批量词组",w.edit_groups)]
     elif name in ("辅助词落点","辅助词分布"):
         state,info="缺少数据","在关键词映射中将词的角色设为辅助，并为每个目标 URL 添加映射。当前类型暂无辅助词记录。"
         actions=[("关键词映射",go("关键词映射")),("全部页面",lambda:filter_issue(w,"全部页面"))]

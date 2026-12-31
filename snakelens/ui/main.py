@@ -247,6 +247,7 @@ class Window(QMainWindow):
                     "移动至网址": lambda: self.change_mapping("move"),
                     "删除选中映射": lambda: self.change_mapping("delete"),
                     "确认选中规划": lambda: self.change_mapping("approve"),
+                    "批量配置词组": self.edit_groups,
                     "关键词类型与模板": self.keyword_rules,
                     "批量改字段": lambda: self.change_mapping("edit"),
                     "确认匹配": lambda: self.change_mapping("确认"),
@@ -353,6 +354,9 @@ class Window(QMainWindow):
         self.type_settings.clicked.connect(self.profile_settings)
         self.type_settings.hide()
         filters.addWidget(self.type_settings)
+        self.groups_button=QPushButton("批量词组")
+        self.groups_button.clicked.connect(self.edit_groups)
+        filters.addWidget(self.groups_button)
         filters.addStretch()
         workspace.setup_views(self,box,filters,self.right)
         self.find.setClearButtonEnabled(True)
@@ -552,7 +556,7 @@ class Window(QMainWindow):
     def controls(self, running):
         for key, button in self.buttons.items():
             button.setEnabled(running if key in ("暂停", "停止") else not running)
-        for control in (self.audit_button,self.scope_button,self.home_button,self.type_settings):control.setEnabled(not running)
+        for control in (self.audit_button,self.scope_button,self.home_button,self.type_settings,self.groups_button):control.setEnabled(not running)
         self.buttons["暂停"].setText("暂停")
         self.progress.setRange(0, 0 if running else 1)
         self.progress.setTextVisible(running)
@@ -663,6 +667,7 @@ class Window(QMainWindow):
         self.guide.setEnabled(True)
 
     def failed(self, msg):
+        self.show_groups_after_load=False
         self.after_open=""
         self.statusBar().showMessage("失败")
         self.log.appendPlainText(msg)
@@ -734,6 +739,9 @@ class Window(QMainWindow):
             self.nav.setCurrentRow(0)
         else:
             self.display(self.nav.currentItem().text())
+        if getattr(self,"show_groups_after_load",False):
+            self.show_groups_after_load=False
+            workbench.choose(self,"词组分布")
         if getattr(self,"current_op","")=="启动审计":
             workbench.choose(self,"最新页面布局" if "最新页面布局" in data else "页面布局")
             self.selector.setCurrentIndex(0)
@@ -787,6 +795,14 @@ class Window(QMainWindow):
                 return
 
     def type_details(self, index):
+        if self.view_name=="词组分布" and index.isValid():
+            row=self.grid.rows[self.proxy.mapToSource(index).row()]
+            workbench.choose(self,"词组明细")
+            self.grid=Grid([x for x in self.data["词组明细"] if x["词组"]==row["词组"] and x["关键词"]==row["关键词"]])
+            self.grid.keys=page_panel.COLUMN_SETS["词组明细"].copy()
+            self.proxy.setSourceModel(self.grid)
+            self.heading.setText(f"{row['词组']} · {row['关键词']} · {len(self.grid.rows)} 页")
+            return
         if self.view_name == "关键词分布" and index.isValid():
             row = self.grid.rows[self.proxy.mapToSource(index).row()]
             page_panel.show_evidence(self, dict(row, 判断=row["状态"],证据位置=row.get("证据位置", []),其他页面证据=row.get("其他页面证据", [])))
@@ -1212,6 +1228,16 @@ class Window(QMainWindow):
                     self.failed(str(e))
             else:
                 self.load(k, f) if k == "列表" else self.load("导入", (k, f))
+
+    def edit_groups(self):
+        if self.busy or not self.data:return
+        from snakelens.ui.groups_editor import GroupEditor
+        cfg=self.data["项目配置"][0]
+        dialog=GroupEditor(self,cfg,self.data,self.profile,self.selected())
+        if dialog.exec():
+            self.show_groups_after_load=True
+            self.load("配置",dict(cfg,共享词组=dialog.rules))
+        dialog.deleteLater()
 
     def keyword_rules(self):
         config = self.data["项目配置"][0]

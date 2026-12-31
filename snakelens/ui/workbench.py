@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QBrush
 GROUPS = [
     (
         "核心审计",
-        "概览 页面布局 页面清单 关键词映射 关键词分布 辅助词分布 辅助词落点 覆盖率 审计评分 技术问题",
+        "概览 页面布局 页面清单 关键词映射 关键词分布 辅助词分布 辅助词落点 词组分布 词组明细 覆盖率 审计评分 技术问题",
     ),
     (
         "抓取与历史",
@@ -148,7 +148,7 @@ def sync(win, name):
                 root = win.tree.topLevelItem(i)
                 root.setExpanded(root.text(0) == "核心审计" or root == child.parent())
             win.tree.scrollToItem(child)
-            core=["概览","页面布局","关键词分布","辅助词分布","内容质量","技术问题","链接","优化机会"]
+            core=["概览","页面布局","关键词分布","辅助词分布","词组分布","内容质量","技术问题","链接","优化机会"]
             names=[x for x in core if x in win.tree_items]
             if name not in names:names.append(name)
             if names != [win.tabs.tabData(i) for i in range(win.tabs.count())]:

@@ -45,6 +45,11 @@ TARGET = {
     "核心": "Title,H1,正文",
     "Primary": "Title,H1,正文",
     "辅助": "H2,正文,FAQ",
+    "变体": "Title,H1,正文",
+    "实体": "正文,规格,属性",
+    "技术": "规格,属性,正文",
+    "单位": "规格,型号,正文",
+    "材料": "材料,规格,属性,正文",
     "产品": "H1,Title,短描述,卡片",
     "属性": "属性,规格,特点,短描述",
     "行业": "应用,案例,行业,正文",
@@ -146,6 +151,8 @@ ALIASES = {
     "Question": "问题",
     "Application": "应用",
     "Category": "分类",
+    "Comparison":"对比","Geographic":"地域","Variant":"变体","Semantic":"语义",
+    "Entity":"实体","Technical":"技术","Unit":"单位",
 }
 
 
