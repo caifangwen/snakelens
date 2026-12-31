@@ -70,10 +70,21 @@ def plan(task, db, q, c):
         "--output",
         str(db.path.resolve().with_suffix(".scheduled.json")),
     ]
+    if q.file:
+        from snakelens.core.seo_workflow import parse
+        project, _, _, steps = parse(q)
+        if project != q.project or any(args.project != project for _,_,args in steps.values()):
+            raise ValueError("计划工作流只能操作当前项目")
+        source = Path(q.file).resolve()
+        if not getattr(sys, "frozen", False):
+            args = ["-m", "snakelens.interfaces.cli"]
+        else:
+            args = []
+        args.extend(["workflow","run","--file",str(source)])
     action = task.Actions.Create(0)
     action.Path = str(exe)
     action.Arguments = subprocess.list2cmdline(args)
-    action.WorkingDirectory = str(exe.parent)
+    action.WorkingDirectory = str(db.path.resolve().parent if q.file else exe.parent)
     task.RegistrationInfo.Description = (
         "SnakeLens / "
         + q.project
@@ -82,7 +93,7 @@ def plan(task, db, q, c):
         + " "
         + q.at
         + " / "
-        + site
+        + (str(source) if q.file else site)
     )
     task.RegistrationInfo.Source = task_name(db.path)
     return task.RegistrationInfo.Description

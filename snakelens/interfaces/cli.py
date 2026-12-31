@@ -58,7 +58,7 @@ GROUPS = dict(
     ai="list analyze",
     tasks="list create update verify",
     compare="sites",
-    history="list compare",
+    history="list compare drops",
     report="export",
     jobs="list status result cancel pause resume retry",
     config="show",
@@ -272,7 +272,7 @@ def factory(cmd):
         if verb != "list":
             enabled.add("confirm")
         if verb == "set":
-            enabled.update(["frequency", "at"])
+            enabled.update(["frequency", "at", "file"])
     if cmd == "mapping delete":
         enabled = {"project","row_ids","dry_run"}
     if cmd == "mapping edit":
@@ -296,7 +296,7 @@ def factory(cmd):
     if base == "jobs" and verb != "list":
         enabled = {"project", "job_id", "dry_run"}
     if base == "workflow":
-        enabled = {"file", "background", "dry_run", "resume"}
+        enabled = {"file", "background", "dry_run", "resume", "allow_google"}
     if base == "project" and verb == "create":
         enabled = {"project", "url", "dry_run"}
     if verb == "import":

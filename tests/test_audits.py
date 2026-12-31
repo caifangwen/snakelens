@@ -44,6 +44,25 @@ class Audits(unittest.TestCase):
         self.assertIn("CPU",m.sample(self.db.path))
         self.assertGreater(m.speed,0)
 
+    def test_builder(self):
+        from snakelens.ui.builder import document
+        from snakelens.core.seo_workflow import parse
+        dest = self.db.path.with_suffix(".yaml")
+        dest.write_text(document("default",[dict(action="audit"),
+            dict(action="declines"), dict(action="create_tasks",url=a)]),"utf8")
+        _,_,_,plan = parse(Input(file=str(dest)))
+        self.assertEqual(plan["3"][1],["2"])
+        self.assertTrue(plan["2"][2].split_date)
+        self.save(a,"<h1>One</h1>")
+        self.save(a,"<h1>One</h1>")
+        self.assertEqual(self.call("history drops"),[])
+        dest.write_text(document("default",[dict(action="sync_search",site="sc-domain:example.org")]),"utf8")
+        with self.assertRaises(ValueError):
+            parse(Input(file=str(dest)))
+        self.assertTrue(parse(Input(file=str(dest),allow_google=True))[3]["1"][2].allow_google)
+        with self.assertRaises(ValueError):
+            document("default",[dict(action="ai")])
+
     def test_insights(self):
         from snakelens.ui.insights import matrix,daily
         sample = dict(关键词分布=[dict(类别="核心",类型="产品",状态=x)
@@ -245,5 +264,10 @@ class Audits(unittest.TestCase):
             self.assertIn("crawl website", task.XmlText)
             self.assertIn(f, task.XmlText)
             self.assertIn("--output ", task.XmlText)
+        source = self.db.path.with_suffix(".yaml")
+        source.write_text("steps: [{action: audit}]","utf8")
+        task = api.NewTask(0)
+        scheduler.plan(task,self.db,Input(file=str(source)),dict(DEFAULT,站点=home))
+        self.assertIn("workflow run",task.XmlText)
         self.assertEqual(self.call("schedule list"), [])
         self.assertTrue(service.execute("schedule set", Input()).errors)

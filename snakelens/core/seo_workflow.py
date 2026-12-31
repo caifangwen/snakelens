@@ -22,6 +22,10 @@ ACTIONS = dict(
     clusters="clusters list",
     opportunities="opportunities list",
     gsc="gsc performance",
+    create_tasks="tasks create",
+    sync_search="gsc sync",
+    declines="gsc compare",
+    score_drops="history drops",
 )
 
 
@@ -43,6 +47,9 @@ class Step(Strict):
     timeout: int = 18
     concurrency: int = 2
     max_pages: int = 50
+    site: str = ""
+    split_date: str = ""
+    days: int = Field(28, ge=1, le=3660)
     incremental: bool = False
     cache_only: bool = False
     force_refresh: bool = False
@@ -83,7 +90,16 @@ def parse(q):
             raise ValueError("依赖必须引用前序步骤")
         if s.when != "always" and not deps:
             raise ValueError("条件需要前置步骤")
+        if s.action == "create_tasks" and not s.url:
+            raise ValueError("生成任务需要页面 URL")
+        if s.action == "declines":
+            from datetime import date, timedelta
+            s.split_date = s.split_date or (date.today()-timedelta(days=s.days)).isoformat()
+            date.fromisoformat(s.split_date)
         if s.action == "export_report":
+            if "{run}" in s.output:
+                from datetime import datetime
+                s.output = s.output.replace("{run}",datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
             dest = Path(s.output)
             if (
                 dest.name != s.output
@@ -105,6 +121,8 @@ def parse(q):
             **s.model_dump(
                 include={
                     "url",
+                    "split_date",
+                    "days",
                     "render",
                     "depth",
                     "timeout",
@@ -117,6 +135,18 @@ def parse(q):
                 }
             ),
         )
+        if s.action == "sync_search":
+            from datetime import date, timedelta
+            from snakelens.integrations.google_search import property_name
+            if not q.dry_run and (not q.allow_google or q.background):
+                raise ValueError("工作流同步需前台明确授权 Google")
+            args.site = property_name(s.site)
+            args.allow_google = q.allow_google
+            end = date.today()-timedelta(days=3)
+            args.start_date = (end-timedelta(days=s.days-1)).isoformat()
+            args.end_date = end.isoformat()
+        if s.action in ("declines","score_drops"):
+            args.limit = 10000
         plan[name] = (s, deps, args)
         last = name
     return project, digest, doc.parallelism, plan
@@ -157,6 +187,7 @@ def workflow(q, r, log, control):
             project=args.project,
             status=result.status,
             summary=result.summary,
+            下滑线索=[x for x in result.data if x.get("复核提示")] if step.action in ("declines","score_drops") else [],
             issues=len(result.issues),
             errors=result.errors,
             code=result.metadata.get("exit_code", 0),

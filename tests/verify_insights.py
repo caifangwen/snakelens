@@ -15,3 +15,14 @@ assert dialog.tabs.widget(0).item(0,1).text() in ("100","100.0")
 assert len(dialog.tabs.widget(2).scene().items())>=5
 dialog.close()
 print("Insights OK")
+from snakelens.ui.builder import Builder
+from PySide6.QtWidgets import QWidget,QComboBox,QLineEdit
+parent = QWidget()
+parent.project = QComboBox()
+parent.project.addItem("default")
+parent.url = QLineEdit("https://example.org/")
+builder = Builder(parent)
+builder.add()
+assert builder.steps.count()==1
+builder.close()
+print("Builder OK")

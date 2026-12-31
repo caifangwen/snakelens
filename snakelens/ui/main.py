@@ -252,6 +252,7 @@ class Window(QMainWindow):
                     "修订行业词典": self.dictionary,
                     "全站洞察": self.insights,
                     "另存精简副本": self.archive_copy,
+                    "工作流编辑器": self.workflow_editor,
                     "定期复检": self.schedule,
                     "网站结构与主题导航": lambda: Graph(
                         self, self.data, self.url.text()
@@ -1229,6 +1230,10 @@ class Window(QMainWindow):
             "history compare", "版本对比", url=rows[0]["URL"], before=a, after=b
         )
 
+    def workflow_editor(self):
+        from snakelens.ui.builder import Builder
+        Builder(self).exec()
+
     def schedule(self):
         project = self.project.currentText()
         previous = execute("schedule list", Input(project=project))
@@ -1249,6 +1254,8 @@ class Window(QMainWindow):
         freq.setCurrentIndex(1)
         time = QTimeEdit(QTime(9, 0))
         time.setDisplayFormat("HH:mm")
+        use_flow = QCheckBox("运行本地 YAML 工作流（每次读取所选文件，仅选可信文件）")
+        form.addRow(use_flow)
         form.addRow("频率", freq)
         form.addRow("本地时间", time)
         form.addRow(QLabel("登录 Windows 后运行增量抓取。关闭应用仍可执行。"))
@@ -1264,8 +1271,19 @@ class Window(QMainWindow):
         if not result:
             return
         action = "remove" if result == 2 else "set"
+        file = ""
+        if action == "set" and use_flow.isChecked():
+            file = QFileDialog.getOpenFileName(self,"选择工作流","","YAML (*.yaml *.yml)")[0]
+            if not file:
+                return
+            preview = execute("workflow run", Input(project=project,file=file,dry_run=True))
+            if preview.errors:
+                return self.failed(str(preview.errors))
+            if QMessageBox.question(self,"将按计划运行文件中的操作",file+"\n"+"\n".join(x["command"] for x in preview.data)) != QMessageBox.Yes:
+                return
         q = Input(
             project=project,
+            file=file,
             frequency=["daily", "weekly", "monthly"][freq.currentIndex()],
             at=time.time().toString("HH:mm"),
             confirm=True,

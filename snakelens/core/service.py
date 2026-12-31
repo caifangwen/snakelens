@@ -411,6 +411,26 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             rows = data[VIEWS[base]]
             if base == "coverage" and (target or q.prefix or q.page_type):
                 rows = [coverage([x for x in data["关键词分布"] if keep(x)])]
+            elif cmd == "history drops":
+                from snakelens.reporting.comparisons import version
+                from collections import defaultdict
+                versions = defaultdict(list)
+                plans = defaultdict(list)
+                for x in data["关键词映射"]:
+                    plans[x["URL"]].append(x)
+                for x in data["历史记录"]:
+                    if keep(x) and len(versions[x["URL"]]) < 2:
+                        versions[x["URL"]].append(x["版本"])
+                manual = db.get("人工",{})
+                rows = []
+                for u,ids in versions.items():
+                    if not control():
+                        return r.fail(7,"已取消")
+                    if len(ids)!=2:
+                        continue
+                    new,old = [version(db,u,i,c,manual.get(u,{}),plans[u])[1].get("当前规则.评分") for i in ids]
+                    if None not in (new,old) and old-new>10:
+                        rows.append(dict(URL=u,原分=old,新分=new,复核提示="评分下降超过 10 分"))
             elif cmd == "history compare":
                 rows = list(compare(db, target, q.before, q.after))
                 r.metadata["comparison"] = (
