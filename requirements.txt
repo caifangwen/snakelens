@@ -6,6 +6,7 @@ rapidfuzz
 openpyxl
 requests
 boto3
+cryptography
 playwright
 parsel
 regex

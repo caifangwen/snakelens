@@ -20,7 +20,11 @@ class Folder:
         self.base.mkdir(exist_ok=True)
 
     def names(self):
-        return {x.name for x in self.base.iterdir() if NAME.fullmatch(x.name) and x.is_file() and not x.is_symlink()}
+        return {
+            x.name
+            for x in self.base.iterdir()
+            if NAME.fullmatch(x.name) and x.is_file() and not x.is_symlink()
+        }
 
     def get(self, name):
         f = self.base / safe(name)
@@ -30,7 +34,7 @@ class Folder:
 
     def put(self, name, data):
         target = self.base / safe(name)
-        with tempfile.NamedTemporaryFile(dir=self.base,delete=False) as f:
+        with tempfile.NamedTemporaryFile(dir=self.base, delete=False) as f:
             tmp = Path(f.name)
             f.write(data)
             f.flush()
@@ -38,6 +42,6 @@ class Folder:
         try:
             if target.is_symlink():
                 raise ValueError("目标不能为链接")
-            os.replace(tmp,target)
+            os.replace(tmp, target)
         finally:
             tmp.unlink(missing_ok=True)
