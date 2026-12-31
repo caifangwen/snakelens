@@ -16,6 +16,11 @@
 </p>
 <p align="center"><a href="#快速开始">快速开始</a>　·　<a href="EXAMPLES.md">审计示例</a>　·　<a href="WORKFLOWS.md">工作流</a>　·　<a href="API_SCHEMA.json">数据结构</a>　·　<a href="#版权与许可">版权与许可</a></p>
 
+<p align="center">
+  <a href="https://github.com/caifangwen/snakelens/releases/latest/download/SnakeLens_Windows_x64.zip"><img src="https://img.shields.io/badge/Download%20latest-Windows%20x64-C51F3A?style=for-the-badge&amp;labelColor=242932" alt="下载最新版 Windows x64 ZIP"></a>
+  <br><a href="https://github.com/caifangwen/snakelens/releases/latest">发布说明、校验值与依赖源码</a>
+</p>
+
 输入网址，抓取页面并检查标题、正文、内链与关键词覆盖。点击问题行查看原文证据，修复后用历史快照对比变化。数据保存在本机。
 
 ![SnakeLens 桌面工作台](assets/workbench.png)

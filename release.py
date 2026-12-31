@@ -34,7 +34,7 @@ for item in meta.distributions():
     name = item.metadata["Name"]
     for f in item.files or []:
         if (
-            f.name.lower().startswith(("license", "copying", "notice"))
+            f.name.lower().startswith(("license", "licence", "copying", "notice", "thirdpartynotices", "authors", "copyright"))
             and f.locate().is_file()
         ):
             # Preserve notices with the same filename in different components.
@@ -43,6 +43,7 @@ for item in meta.distributions():
             target = licenses / name / f.parent
             target.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f.locate(), target / f.name)
+shutil.copytree("notices", licenses / "supplemental", dirs_exist_ok=True)
 for package in ["PySide6_Essentials", "shiboken6"]:
     target = licenses / package
     target.mkdir(exist_ok=True)
@@ -61,7 +62,9 @@ pending = Path("build") / archive.name
 with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
     for f in dest.rglob("*"):
         if f.is_file():
-            z.write(f, f.relative_to(dest.parent))
+            # The QWidget interface uses raster painting, not the optional Mesa fallback.
+            if f.relative_to(dest).as_posix() != "_internal/PySide6/opengl32sw.dll":
+                z.write(f, f.relative_to(dest.parent))
 with zipfile.ZipFile(pending) as z:
     assert z.testzip() is None
     print("ZIP CRC OK", len(z.namelist()))
