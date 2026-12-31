@@ -22,6 +22,12 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             if not 0 < c["主题阈值"] <= 1:
                 raise ValueError("主题阈值范围为 (0,1]")
             import math
+            for name in ("每日预算","项目预算","单次Token预算"):
+                if type(c[name]) not in (int,float) or not math.isfinite(c[name]) or c[name]<0:
+                    raise ValueError("请输入非负预算")
+            if not all(isinstance(v,str) and re.fullmatch(r"[\w.:-]{1,140}", v)
+                       for v in c["页面模型"].values()):
+                raise ValueError("页面模型需配置有效模型名")
             for term, aliases in c["行业词典"].items():
                 if not term.strip() or not isinstance(aliases, list) or not all(
                     isinstance(v,str) and v.strip() for v in aliases
@@ -116,6 +122,9 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             )
         elif op == "AI":
             url, key, report, target = arg
+            approved = report["项目配置"][0]
+            if any(c.get(k)!=approved.get(k) for k in ("模型","AI服务","页面模型","每日预算","项目预算","单次Token预算","每百万Token价格","AI上限","提示")):
+                raise ValueError("模型或预算设置已更改，请刷新并重新确认")
             if endpoint(c) != target:
                 raise ValueError("接口已变化，请重新确认")
             for item in url if isinstance(url, list) else [url]:

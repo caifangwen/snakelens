@@ -36,11 +36,13 @@ write(
 - schedule set --frequency weekly --at 09:00 --confirm 设置 Windows 计划。daily 每日，weekly 周一，monthly 每月一日。仅默认数据目录，使用已配置站点，登录状态下按设置时的程序路径和抓取范围运行。深度为 0 时按 2 处理。结果保留在项目和同目录的项目名.scheduled.json 中。schedule list 查看，schedule remove --confirm 删除。移动程序前先删除计划。
 ## 分析和复检
 - crawl page / website --incremental 尝试发送静态 HTTP 验证标头，304 时复用原文，保留本次实际响应状态。--render static 用于明确选择静态抓取。
+- history drops 对最近两个有效版本按现有规则重算，列出评分下降超过 10 分的页面。缺少原文或评分时跳过。
 - history compare --url URL 默认比较最近两版，--before 1 --after 3 可指定 snapshot ID。原始区域取自快照，当前规则开头的字段采用同一份最新配置与词表重算。
 - gsc sync --site sc-domain:example.com --start-date 2026-10-01 --end-date 2026-10-28 --allow-google 与 gsc inspect --site sc-domain:example.com --url https://example.com/ --allow-google 需要 GUI 预先授权。searchdata list 查看接口原始明细，inspections list 查看已有检查。项目配置 GSC资源 指定参与分析的资源，空值只用导入表。
 - gsc compare --split-date 2026-10-29 --days 28 --country usa --device MOBILE。分界日属于后一期，国家设备可省略。
 - tasks create --url URL 批量追加技术问题、未覆盖及位置不合理关键词和模板缺口。tasks update --task-ids ID1,ID2 --task-status 已完成。刷新页面快照后调用 tasks verify --task-ids ID1,ID2。仅支持有确定规则的复检，无法判定的任务请人工复核。
 - breakdown list 查看八项评分依据。near list 查找近似正文，related list 查看相关页面，clusters list 查看主题、参考页与相似度。
+- schedule set --file flow.yaml --frequency weekly --at 09:00 --confirm 可运行当前项目的可信工作流，不能包含需前台授权的 Google 同步。
 - workflow run --file examples/conditional.yaml --dry-run 查看步骤和依赖，用 --resume 复用同一配置的成功检查点。
 ## Python
 从项目根目录导入。SDK 直接调用 service.execute。client.call 接受下表命令及 API_SCHEMA.json 的 Input 字段，不含 project，项目在构造时传入。

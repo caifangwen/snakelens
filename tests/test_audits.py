@@ -44,6 +44,42 @@ class Audits(unittest.TestCase):
         self.assertIn("CPU",m.sample(self.db.path))
         self.assertGreater(m.speed,0)
 
+    def test_budget(self):
+        from snakelens.integrations.budget import check,ranked
+        c = dict(项目预算=1,每百万Token价格=[1,1])
+        self.assertGreater(check(c,[],{}),0)
+        with self.assertRaises(ValueError):
+            check(c,[dict(参考费用=1)],{})
+        with self.assertRaises(ValueError):
+            check(dict(单次Token预算=10),[],{})
+        self.save(a,"<p>No heading</p>")
+        report = reports.build(self.db,True)
+        self.assertTrue(list(ranked(report)))
+        from snakelens.integrations.advice import suggest
+        config = dict(DEFAULT,AI服务="OpenAI",模型="test",单次Token预算=1)
+        with patch("requests.Session.post") as post:
+            with self.assertRaisesRegex(ValueError,"Token 预算"):
+                suggest(self.db,config,a,"test",report)
+            post.assert_not_called()
+        rows = list(ranked(dict(评分明细=[dict(URL=a,评分项="标题",可提升分值=8,建议="补全标题")],
+            搜索表现=[dict(URL=a,曝光=99)])))
+        self.assertEqual(rows[0]["优先指数"],24)
+        from datetime import date
+        day = date.today().isoformat()
+        daily = dict(每日预算=1,每百万Token价格=[1,1])
+        with self.assertRaises(ValueError):
+            check(daily,[dict(时间=day,参考费用=1)],{})
+        self.assertGreater(check(daily,[dict(时间="2000-01-01",参考费用=1)],{}),0)
+        kind = report["审计评分"][0]["类型"]
+        cfg = dict(config,单次Token预算=0,页面模型={kind:"local-test"})
+        with patch("requests.Session.post") as post:
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"choices":[{"message":{"content":"suggestion"}}]}
+            row = suggest(self.db,cfg,a,"test-key",report)
+            self.assertEqual(row["模型"],"local-test")
+            self.assertTrue(suggest(self.db,cfg,a,"test-key",report)["命中缓存"])
+            self.assertEqual(post.call_count,1)
+
     def test_builder(self):
         from snakelens.ui.builder import document
         from snakelens.core.seo_workflow import parse

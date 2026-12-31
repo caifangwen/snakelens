@@ -250,6 +250,7 @@ class Window(QMainWindow):
                 "操作",
                 {
                     "修订行业词典": self.dictionary,
+                    "本地优化助手": self.local_advice,
                     "全站洞察": self.insights,
                     "另存精简副本": self.archive_copy,
                     "工作流编辑器": self.workflow_editor,
@@ -538,6 +539,11 @@ class Window(QMainWindow):
             else:
                 lexicon.pop(key,None)
             self.load("配置",dict(self.data["项目配置"][0],行业词典=lexicon))
+
+    def local_advice(self):
+        from snakelens.integrations.budget import ranked
+        rows = sorted(ranked(self.data),key=lambda x:-x["优先指数"])
+        self.ready(("本地优化建议",rows))
 
     def insights(self):
         project = self.project.currentText()
@@ -1407,6 +1413,8 @@ class Window(QMainWindow):
             c = self.data["项目配置"][0]
             target = endpoint(c)
             urls = list(dict.fromkeys(x["URL"] for x in self.selected() if x.get("URL"))) or [self.url.text()]
+            routes = c.get("页面模型",{})
+            models = sorted({routes.get(x["类型"], c["模型"]) for x in self.data["审计评分"] if x["URL"] in urls})
             rates = c.get("每百万Token价格", [])
             estimate = "未配置单价，费用未知"
             if len(rates) == 2:
@@ -1418,7 +1426,7 @@ class Window(QMainWindow):
             QMessageBox.question(
                 self,
                 "确认分析目标",
-                f"将发送 {len(urls)} 页的正文节选、关键词映射及评分至 {target}，模型 {c['模型']}。{estimate}。确认继续？\n" + "\n".join(urls[:8]),
+                f"将发送 {len(urls)} 页的正文节选、关键词映射及评分至 {target}，模型 {models or [c['模型']]}。{estimate}。确认继续？\n" + "\n".join(urls[:8]),
             )
             != QMessageBox.Yes
         ):
