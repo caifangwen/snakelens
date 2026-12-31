@@ -75,7 +75,12 @@ def compare(db, u, before=0, after=0):
         if failed and k not in ("HTTP", "最终地址", "错误"):
             continue
         if old.get(k) != new.get(k):
+            changes = {}
+            if k == "当前规则.问题" and k in old and k in new:
+                changes["新增问题"] = sorted(set(new[k]) - set(old[k]))
+                changes["已消失问题"] = sorted(set(old[k]) - set(new[k]))
             yield dict(
+                **changes,
                 URL=u,
                 之前=before,
                 之后=after,

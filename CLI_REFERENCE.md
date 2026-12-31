@@ -4,7 +4,7 @@
 - --project 默认 default，其他项目先 project create。项目名仅用字母、汉字、数字、下划线、空格、短横线。
 - --url 单个 HTTP(S) 地址。--urls-file 接收 TXT、CSV、XLSX。--file 指导入或工作流文件。--keywords-file 用于 keywords import。--keywords 用半角逗号分隔，mapping add 才追加保存。
 - --render static、auto 或 dynamic。--depth 最大 12，website 默认 2，--timeout 按秒，--max-pages 每次 1 到 500。--cache-only 禁止抓取，单页有成功快照会复用，--force-refresh 强制复抓。--verbose 抓取日志到 stderr。
-- --page-type 如 产品、博客，--prefix 为完整 URL 前缀。--fields 逗号分隔中文列名。--offset 从 0 开始，--limit 默认 100，最大 10000。分页作用于输出，整站分析仍需读入数据。
+- --page-type 如 产品、博客，--prefix 为完整 URL 前缀。--fields 逗号分隔中文列名。--offset 从 0 开始，--limit 默认 100，最大 10000。page list 仅取 URL、版本、时间、page_id 且不按类型过滤时可直接分页。整站分析仍需读入数据。审计结果的 issues_pagination 单独统计问题数，按相同 offset 和 limit 翻页，直到 data 与 issues 均读完。
 - --format json、jsonl、csv、markdown、table、xlsx、html。默认 JSON。--output 可指定本地文件。综合报告用 report export --output report.xlsx，也支持 .json、.html。--dry-run 返回操作名。--fail-on-severity high 或 medium 使本页匹配问题返回 1。
 - --async 在独立进程运行，jobs status/result/pause/resume/cancel --job-id 配合同一项目。暂停取消在抓取页之间生效，其他计算阶段可能继续到完成。--async 的结果存于 jobs result。进度包含最近 30 条日志、阶段和处理量。jobs retry --job-id 可重试失败、部分成功或已取消任务。全站任务重试将重新发起抓取。
 - 退出码 0 成功，1 执行失败或严重性门槛，2 参数错误，3 抓取失败，4 项目缺失，5 缓存不可用，6 部分成功，7 取消，8 文件或数据库错误，9 模型不可用，10 授权或权限错误。部分网络或库异常可能落入通用错误。内容问题本身不导致失败。
@@ -19,6 +19,9 @@
 - architecture list、linkissues list、topicmap list 查看样本结构。权重按样本内去重的可跟随出链迭代计算，孤页需结合抓取范围核实。switches list 比较同查询、国家和设备下的领先页面。
 - schedule set --frequency weekly --at 09:00 --confirm 设置 Windows 计划。daily 每日，weekly 周一，monthly 每月一日。仅默认数据目录，使用已配置站点，登录状态下按设置时的程序路径和抓取范围运行。深度为 0 时按 2 处理。结果保留在项目和同目录的项目名.scheduled.json 中。schedule list 查看，schedule remove --confirm 删除。移动程序前先删除计划。
 ## 分析和复检
+- page context --url URL 汇总本地页面、评分、搜索表现、问题、机会、关键词、历史及入站内链。按数据类别区分，使用 --offset 翻页。
+- 优化机会按复核顺序排列。先核实禁止索引、空正文和缺标题，再看曝光至少 100 且排名 4–15 的机会，组内按曝光降序。缺失数据保留未知。
+- history compare 的当前规则.问题列出新增问题和已消失问题。
 - crawl page / website --incremental 尝试发送静态 HTTP 验证标头，304 时复用原文，保留本次实际响应状态。--render static 用于明确选择静态抓取。
 - history drops 对最近两个有效版本按现有规则重算，列出评分下降超过 10 分的页面。缺少原文或评分时跳过。
 - history compare --url URL 默认比较最近两版，--before 1 --after 3 可指定 snapshot ID。原始区域取自快照，当前规则开头的字段采用同一份最新配置与词表重算。
@@ -57,6 +60,7 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens crawl sitemap · 页面清单
 - snakelens crawl resume · 页面清单
 - snakelens page list · 页面清单
+- snakelens page context · 页面清单
 - snakelens classify list · 页面清单
 - snakelens extract list · 内容区域
 - snakelens keywords import · 关键词分布

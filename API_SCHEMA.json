@@ -434,6 +434,12 @@
         "title": "Pagination",
         "type": "object"
       },
+      "issues_pagination": {
+        "additionalProperties": true,
+        "default": {},
+        "title": "Issues Pagination",
+        "type": "object"
+      },
       "artifacts": {
         "default": [],
         "items": {

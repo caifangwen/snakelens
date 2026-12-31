@@ -38,6 +38,57 @@ class Continuation(unittest.TestCase):
             ),
         )
 
+    def test_page_context(self):
+        self.page("first")
+        self.assertTrue(execute("page context", Input()).errors)
+        r = execute("page context", Input(url=self.url, cache_only=True))
+        self.assertFalse(r.errors)
+        self.assertTrue({"页面清单", "审计评分", "历史记录"} <= {x["数据类别"] for x in r.data})
+        self.assertEqual({self.url}, {x["URL"] for x in r.data})
+
+    def test_issue_changes(self):
+        self.page("first")
+        self.page("")
+        result = execute("history compare", Input(url=self.url))
+        changes = next(x for x in result.data if x["字段"] == "当前规则.问题")
+        self.assertIn("无Title", changes["新增问题"])
+        self.assertNotIn("无Title", changes["已消失问题"])
+
+    def test_issue_pagination(self):
+        self.page("short")
+        first = execute("audit website", Input(limit=1, cache_only=True))
+        self.assertFalse(first.errors)
+        self.assertEqual(first.pagination["total"], 1)
+        self.assertTrue(first.issues_pagination["has_more"])
+        count = first.issues_pagination["total"]
+        last = execute("audit website", Input(limit=1, offset=count-1, cache_only=True))
+        self.assertFalse(last.data)
+        self.assertEqual(len(last.issues), 1)
+        self.assertFalse(last.issues_pagination["has_more"])
+
+    def test_snapshot_queries_skip_build(self):
+        self.page("first")
+        self.page("second")
+        self.db.save("https://example.com/other", "", "", {})
+        with patch.object(service, "build", side_effect=AssertionError):
+            headers = execute("page list", Input(fields=["URL", "版本", "page_id"], limit=1))
+            self.assertEqual(headers.data, [{"URL": self.url, "版本": 2, "page_id": "default.2"}])
+            self.assertEqual(headers.pagination["total"], 2)
+            empty = execute("page list", Input(fields=["URL"], prefix=self.url, offset=1))
+            self.assertEqual(empty.pagination["total"], 1)
+            self.assertFalse(empty.data)
+            history = execute("history compare", Input(url=self.url))
+            self.assertTrue(any(x["字段"] == "区域.Title" for x in history.data))
+
+    def test_existing_queue_index_and_count(self):
+        self.db.sql("drop index idx_queue_state")
+        db = DB(self.db.path)
+        self.assertFalse(db.sql("pragma index_info(idx_queue_state)"))
+        db.prepare_queue()
+        self.assertTrue(db.sql("pragma index_info(idx_queue_state)"))
+        db.reset_queue([self.url])
+        self.assertEqual(db.commit_page(self.url, "", "", {}, [(self.url, 1), ("b", 1), ("b", 1)]), 1)
+
     def test_incremental(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from threading import Thread
@@ -296,3 +347,13 @@ steps:
         ]:
             p.write_text("steps: [{" + text + "}]")
             self.assertEqual(execute("workflow run", q).metadata["exit_code"], 2)
+
+
+class PriorityTests(unittest.TestCase):
+    def test_order_and_unknowns(self):
+        from snakelens.reporting.reports import prioritize
+
+        rows = [dict(问题="普通"), dict(问题="搜索", 曝光=100, 排名=4), dict(问题="无Title")]
+        prioritize(rows)
+        self.assertEqual([x["问题"] for x in rows], ["无Title", "搜索", "普通"])
+        self.assertNotIn("曝光", rows[-1])
