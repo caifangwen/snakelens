@@ -261,6 +261,17 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 r.status = "cancelled"
                 r.metadata["exit_code"] = 7
                 return r
+            if cmd in ("history changes", "gsc opportunities"):
+                from snakelens.reporting.insights import changes, opportunities
+
+                filters = (clean(q.url) if q.url else "", q.prefix, q.page_type, control)
+                if cmd == "history changes":
+                    rows = list(changes(db, *filters))
+                    r.metadata["scope"] = "各 URL 最近两次采集，不代表同一抓取批次"
+                else:
+                    rows = opportunities(db, c.get("GSC资源"), *filters)
+                    r.metadata["scope"] = "按页面与查询汇总所选来源全部记录，不预测流量"
+                return paginate(r, rows, q)
             if cmd == "history compare" and not gui and not fetch:
                 r.metadata["comparison"] = "原始区域与历史类型保留，评分与映射使用当前规则重算"
                 if not q.page_type and not q.keywords:
