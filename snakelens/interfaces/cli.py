@@ -253,7 +253,7 @@ def factory(cmd):
         if verb == "install":
             enabled.add("verbose")
     if cmd == "ai analyze":
-        enabled = {"url", "project", "allow_ai", "dry_run"}
+        enabled = {"url", "urls_file", "project", "allow_ai", "dry_run"}
     if cmd == "gsc sync":
         enabled = {
             "project",

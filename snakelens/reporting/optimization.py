@@ -18,7 +18,34 @@ def entries(db):
     return rows
 
 
-def add(db, selected):
+def review(db, edits):
+    """Apply the whole decision batch and its tasks in one SQLite transaction."""
+    from snakelens.storage.store import dump
+    import sqlite3
+    from contextlib import closing
+
+    rows = db.get("AI建议")
+    pending = {x["摘要"]: x for x in rows if x.get("状态") == "待处理"}
+    if not edits or not edits.keys() <= pending.keys():
+        raise ValueError("请选择尚未处理的建议")
+    accepted = []
+    for token, text in edits.items():
+        row = pending[token]
+        if text is None:
+            row.update(状态="已忽略", 审核时间=now())
+        elif text.strip():
+            row.update(状态="已接受", 确认内容=text.strip(), 审核时间=now())
+            accepted.append(dict(URL=row["URL"], 问题="AI 内容建议", 来源="AI",
+                                 摘要=token, 建议=text.strip()))
+        else:
+            raise ValueError("确认内容不能为空")
+    tasks = add(db, accepted, persist=False)
+    with closing(sqlite3.connect(db.path)) as conn, conn:
+        conn.executemany("replace into records values(?,?)",
+                         [("AI建议", dump(rows)), ("优化任务", dump(tasks))])
+
+
+def add(db, selected, persist=True):
     rows = entries(db)
     current = {
         u: i for u, i in db.sql("select url,max(id) from snapshots group by url")
@@ -32,6 +59,7 @@ def add(db, selected):
         kw = x.get("关键词", "")
         if any(
             t["URL"] == u
+            and t.get("证据", {}).get("摘要") == x.get("摘要")
             and t["问题"] == issue
             and t.get("关键词", "") == kw
             and t["状态"] not in ("已验证", "已忽略")
@@ -56,6 +84,8 @@ def add(db, selected):
         )
         rows.append(row)
         created.append(row)
+    if not persist:
+        return rows
     db.put("优化任务", rows)
     return created
 
@@ -82,7 +112,12 @@ def change(db, ids, status, report=None):
             or p["版本"] <= t["初始版本"]
         ):
             raise ValueError("需要创建任务后成功重新抓取同一 URL")
-        if t.get("关键词") and t["问题"] in ("未覆盖", "位置不合理"):
+        if t.get("来源") == "AI":
+            if status != "人工确认":
+                raise ValueError("内容建议需要人工确认")
+            evidence = [dict(人工确认=True, 建议=t["建议"])]
+            passed = True
+        elif t.get("关键词") and t["问题"] in ("未覆盖", "位置不合理", "仅模板命中", "页面错配"):
             evidence = [
                 x
                 for x in report["关键词分布"]
@@ -114,7 +149,10 @@ def change(db, ids, status, report=None):
             ):
                 passed = t["问题"] not in evidence[0]["问题"]
             else:
-                raise ValueError("该问题需要人工复核")
+                if status != "人工确认":
+                    raise ValueError("该问题需要人工复核")
+                evidence = [dict(人工确认=True, 问题=t["问题"])]
+                passed = True
         t.setdefault("复检记录", []).append(
             dict(版本=p["版本"], 时间=now(), 证据=evidence, 通过=passed)
         )

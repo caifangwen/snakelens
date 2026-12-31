@@ -36,6 +36,24 @@ class Audits(unittest.TestCase):
             ),
         )
 
+    def test_review_batch(self):
+        from snakelens.reporting import optimization as tasks
+        self.save(a, "<h1>First</h1>")
+        self.db.put("AI建议", [dict(URL=a, 摘要=k, 建议="Draft", 状态="待处理") for k in "ab"])
+        with self.assertRaises(ValueError):
+            tasks.review(self.db, {"a":"OK", "b":" "})
+        self.assertEqual(tasks.entries(self.db), [])
+        tasks.review(self.db, {"a":"Edited", "b":None})
+        task, = tasks.entries(self.db)
+        self.assertEqual(task["建议"], "Edited")
+        ids = [task["任务ID"]]
+        with self.assertRaises(ValueError):
+            tasks.change(self.db, ids, "人工确认", reports.build(self.db, True))
+        self.save(a, "<h1>Edited</h1>")
+        with self.assertRaises(ValueError):
+            tasks.change(self.db, ids, "", reports.build(self.db, True))
+        self.assertEqual(self.call("tasks update", task_ids=ids, task_status="人工确认")[0]["状态"], "已验证")
+
     def test_markets(self):
         from snakelens.reporting.search import organic, distribution
         rows = list(organic(dict(search_parameters=dict(q="a"),

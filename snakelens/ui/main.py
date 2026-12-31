@@ -1275,7 +1275,7 @@ class Window(QMainWindow):
                 self,
                 "批量更新",
                 "目标状态",
-                ["待处理", "处理中", "已完成", "待复检", "已忽略"],
+                ["待处理", "处理中", "已完成", "待复检", "已忽略", "人工确认"],
                 0,
                 False,
             )
@@ -1288,6 +1288,25 @@ class Window(QMainWindow):
             self.grid.rows[self.proxy.mapToSource(i).row()]
             for i in self.table.selectionModel().selectedRows()
         ]
+        if self.nav.currentItem().text() == "AI建议":
+            pending = [x for x in rows if x.get("状态") == "待处理"]
+            if not pending:
+                return self.failed("请选择待处理的 AI 建议")
+            action, ok = QInputDialog.getItem(self, "审核建议", f"已选 {len(pending)} 条待处理建议",
+                ["逐条修改", "全部接受", "全部忽略"], 0, False)
+            if not ok:
+                return
+            edits = {}
+            for row in pending:
+                text = row["建议"]
+                if action == "逐条修改":
+                    text, ok = QInputDialog.getMultiLineText(self, "审核建议", row["URL"], text)
+                    if not ok:
+                        return
+                edits[row["摘要"]] = None if action == "全部忽略" else text
+            if QMessageBox.question(self, "提交审核", f"{action}，共 {len(edits)} 条。仅为接受的建议创建任务，确认提交？") == QMessageBox.Yes:
+                self.load("审核建议", edits)
+            return
         self.load("任务", [x for x in rows if x.get("URL")])
 
     def ai(self):
@@ -1296,13 +1315,19 @@ class Window(QMainWindow):
         try:
             c = self.data["项目配置"][0]
             target = endpoint(c)
+            urls = list(dict.fromkeys(x["URL"] for x in self.selected() if x.get("URL"))) or [self.url.text()]
+            rates = c.get("每百万Token价格", [])
+            estimate = "未配置单价，费用未知"
+            if len(rates) == 2:
+                cost = len(urls) * (4000 * rates[0] + c.get("AI上限", 1500) * rates[1]) / 1e6
+                estimate = f"按每页输入 4000 Token 和输出上限估算费用 {cost:.6g}，实际用量可能不同"
         except Exception as exc:
             return self.failed(str(exc))
         if (
             QMessageBox.question(
                 self,
                 "确认分析目标",
-                f"将发送 {self.url.text()} 的正文节选、关键词映射及评分至 {target}，模型 {c['模型']}。可能产生费用。确认继续？",
+                f"将发送 {len(urls)} 页的正文节选、关键词映射及评分至 {target}，模型 {c['模型']}。{estimate}。确认继续？\n" + "\n".join(urls[:8]),
             )
             != QMessageBox.Yes
         ):
@@ -1314,7 +1339,7 @@ class Window(QMainWindow):
             )
             if not ok or not key:
                 return
-        self.load("AI", (self.url.text(), key, self.data, target))
+        self.load("AI", (urls, key, self.data, target))
 
     def save(self):
         if not self.data:

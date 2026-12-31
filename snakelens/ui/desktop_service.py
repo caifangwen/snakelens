@@ -100,18 +100,23 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
                 mapping.change(
                     db, op, *arg, report=build(db, True) if op == "adopt" else None
                 )
+        elif op == "审核建议":
+            optimization.review(db, arg)
         elif op == "任务":
             optimization.add(db, arg)
         elif op == "状态":
             ids, status = arg
             optimization.change(
-                db, ids, status, build(db, True) if status == "已验证" else None
+                db, ids, status, build(db, True) if status in ("已验证", "人工确认") else None
             )
         elif op == "AI":
             url, key, report, target = arg
             if endpoint(c) != target:
                 raise ValueError("接口已变化，请重新确认")
-            suggest(db, c, url, key, report)
+            for item in url if isinstance(url, list) else [url]:
+                if not control():
+                    break
+                suggest(db, c, item, key, report)
         elif op in ("抓取", "续抓", "站点地图", "列表"):
             urls = [x["URL"] for x in read(arg)] if op == "列表" else arg
             run(db, urls, c, log, control, op == "站点地图")

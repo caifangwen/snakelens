@@ -303,7 +303,9 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 if expected != q.allow_ai:
                     return r.fail(10, "授权目标与当前配置不一致")
                 key = os.getenv("SEO_AI_KEY", "") if provider != "Ollama" else ""
-                r.data = [advice.suggest(db, c, q.url, key, data)]
+                if not urls:
+                    raise ValueError("需要指定页面")
+                r.data = [advice.suggest(db, c, u, key, data) for u in dict.fromkeys(urls)]
                 return r
             from snakelens.keywords import mapping
 
@@ -319,7 +321,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             if gui:
                 return data
             if cmd == "tasks update":
-                r.data = optimization.change(db, q.task_ids, q.task_status)
+                r.data = optimization.change(db, q.task_ids, q.task_status, data if q.task_status == "人工确认" else None)
                 return r
             if cmd == "tasks verify":
                 r.data = optimization.change(db, q.task_ids, "", data)
