@@ -5,6 +5,7 @@ lxml
 rapidfuzz
 openpyxl
 requests
+boto3
 playwright
 parsel
 regex

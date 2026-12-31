@@ -38,6 +38,22 @@ class Replication(unittest.TestCase):
             sync(self.b,self.store,project=info["project"])
         self.assertEqual(state(self.b),{})
 
+    def test_s3(self):
+        from snakelens.sync.s3 import Bucket
+        from botocore.stub import Stubber
+        import io
+        bucket=Bucket("https://example.org","test","auto","test","test")
+        key="a"*32+"-"+"b"*64+".obj"
+        args=dict(Bucket="test",Key="SnakeLensSync/"+key)
+        with Stubber(bucket.client) as stub:
+            stub.add_response("put_object",{},dict(args,Body=b"test"))
+            stub.add_response("list_objects_v2",dict(Contents=[{"Key":args["Key"]}]))
+            stub.add_response("get_object",dict(Body=io.BytesIO(b"test")),args)
+            bucket.put(key,b"test")
+            self.assertEqual(bucket.names(),{key})
+            self.assertEqual(bucket.get(key),b"test")
+            stub.assert_no_pending_responses()
+
     def test_dav(self):
         from http.server import BaseHTTPRequestHandler,HTTPServer
         from threading import Thread

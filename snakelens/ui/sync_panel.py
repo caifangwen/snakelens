@@ -16,7 +16,7 @@ class SyncPanel(QDialog):
         form=QFormLayout(self)
         info=state(DB(path(self.project)))
         self.backend=QComboBox()
-        self.backend.addItems(["文件夹","WebDAV"])
+        self.backend.addItems(["文件夹","WebDAV","S3"])
         form.addRow("同步服务",self.backend)
         self.directory=QLineEdit()
         self.directory.setPlaceholderText("本地目录或现有 WebDAV HTTPS 目录")
@@ -26,7 +26,11 @@ class SyncPanel(QDialog):
         self.user=QLineEdit()
         self.password=QLineEdit()
         self.password.setEchoMode(QLineEdit.Password)
-        form.addRow("账号",self.user)
+        self.bucket=QLineEdit()
+        self.region=QLineEdit("auto")
+        form.addRow("S3 存储桶",self.bucket)
+        form.addRow("S3 区域",self.region)
+        form.addRow("账号 / Access Key ID",self.user)
         form.addRow("应用密码（仅本次）",self.password)
         test=QPushButton("测试连接")
         test.clicked.connect(self.test_connection)
@@ -63,6 +67,9 @@ class SyncPanel(QDialog):
             QMessageBox.warning(self,"连接失败",str(exc))
 
     def store(self):
+        if self.backend.currentText()=="S3":
+            from snakelens.sync.s3 import Bucket
+            return Bucket(self.directory.text(),self.bucket.text(),self.region.text(),self.user.text(),self.password.text())
         if self.backend.currentText()=="WebDAV":
             from snakelens.sync.webdav import WebDAV
             return WebDAV(self.directory.text(),self.user.text(),self.password.text())
