@@ -28,6 +28,7 @@ TOOLS = {
     "get_project_summary": "project summary",
     "crawl_page": "crawl page",
     "crawl_website": "crawl website",
+    "get_page_context": "page context",
     "list_urls": "page list",
     "get_crawl_result": "page list",
     "classify_page": "classify list",
@@ -237,6 +238,8 @@ def server(read_only=False):
             "create": "创建项目。",
             "report": "后台生成本地 Excel。",
         }[fn.__name__]
+        if cmd == "page context":
+            note = "必填 url。按数据类别返回概况、评分、搜索表现、问题、机会、关键词、历史及入站内链，按 offset 翻页。"
         m.add_tool(
             fn,
             name=name,

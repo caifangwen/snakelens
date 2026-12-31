@@ -1,6 +1,6 @@
 """Whitelisted workflows. Concurrent execution only across isolated projects."""
 
-import hashlib, os
+import hashlib, os, ntpath
 from concurrent.futures import ThreadPoolExecutor
 import yaml
 from filelock import FileLock
@@ -104,7 +104,7 @@ def parse(q):
             if (
                 dest.name != s.output
                 or ":" in s.output
-                or os.path.isreserved(dest)
+                or ntpath.isreserved(dest)
                 or dest.suffix.lower() not in (".xlsx", ".json", ".html")
                 or dest.is_symlink()
                 or dest in files

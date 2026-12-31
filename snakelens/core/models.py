@@ -84,6 +84,7 @@ class Result(BaseModel):
     errors: list[dict] = []
     metadata: dict = {"rules": "1.1"}
     pagination: dict = {}
+    issues_pagination: dict = {}
     artifacts: list[str] = []
 
     def fail(self, n, msg):

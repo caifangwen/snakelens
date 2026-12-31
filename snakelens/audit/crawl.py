@@ -445,8 +445,11 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
 
     completed = 0
     active = {}
-    pending = 0
-    errors = 0
+    db.prepare_queue()
+    counts = dict(db.sql("select state,count(*) from queue group by state"))
+    waiting = counts.get("等待", 0)
+    pending = min(waiting, c["上限"])
+    errors = counts.get("失败", 0)
     previous = None
     stopping = False
 
@@ -466,9 +469,6 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
             stopping = stopping or not control()
             slots = min(width, c["上限"]-completed) - len(active)
             if slots and not stopping:
-                counts = dict(db.sql("select state,count(*) from queue group by state"))
-                pending = min(counts.get("等待",0), c["上限"]-completed)
-                errors = counts.get("失败",0)
                 # Active URLs stay resumable in SQLite until their snapshots commit.
                 rows = db.sql("select url,depth from queue where state='等待' order by rowid limit ?",width)
                 running = set(active.values())
@@ -492,13 +492,11 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
                 if "错误" in item[3]:
                     log(item[3]["错误"])
                     errors += 1
-                db.commit_page(*item)
+                waiting += db.commit_page(*item) - 1
                 with phase_lock:
                     phases.pop(url,None)
                 count_page()
                 completed += 1
-                pending = max(0,pending-1)
-                if item[4]:
-                    pending = min(c["上限"]-completed,db.sql("select count(*) from queue where state='等待'")[0][0])
+                pending = min(waiting, c["上限"] - completed)
                 log(f"完成 {completed} · {url}" if "错误" not in item[3] else f"失败 · {url}")
                 notify()

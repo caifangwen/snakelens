@@ -1,7 +1,7 @@
 import sqlite3, json, os
 from pathlib import Path
 from datetime import datetime
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 local = Path(os.environ["LOCALAPPDATA"])
 default_root = local / "SnakeLens"
@@ -53,11 +53,19 @@ class DB:
             c.executescript(Path(__file__).parents[1].joinpath("schema.sql").read_text("utf8"))
 
     def sql(self, s, *args):
-        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+        with self.session() as query:
+            return query(s, *args)
+
+    @contextmanager
+    def session(self):
+        def query(s, *args):
             cursor = c.execute(s, args)
             if cursor.description and any(col[0] in ("raw","dom") for col in cursor.description):
                 return [tuple(map(unpack, row)) for row in cursor]
             return cursor.fetchall()
+
+        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+            yield query
 
     def get(self, k, default=None):
         rows = self.sql("select items from records where kind=?", k)
@@ -94,6 +102,10 @@ class DB:
             dump(data),
         )
 
+    def prepare_queue(self):
+        # Older v2 projects only need this index when crawling or resuming.
+        self.sql("CREATE INDEX IF NOT EXISTS idx_queue_state ON queue(state)")
+
     def reset_queue(self, seeds):
         with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
             c.execute("delete from queue")
@@ -107,16 +119,37 @@ class DB:
                 "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
                 (url, now(), compact(raw), compact(dom), dump(data)),
             )
-            c.executemany("insert or ignore into queue values(?,?,'等待','')", children)
+            added = c.executemany("insert or ignore into queue values(?,?,'等待','')", children).rowcount
             c.execute(
                 "update queue set state=?,error=? where url=?",
                 ("失败" if "错误" in data else "完成", data.get("错误", ""), url),
             )
 
+        return added
+
     def cache_write(self, items):
         if items:
             with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
                 c.executemany("replace into analysis_cache values(?,?,?)", items)
+
+    def page_headers(self, target, prefix, limit, offset):
+        filters, args = [], []
+        if target:
+            filters.append("url = ?")
+            args.append(target)
+        if prefix:
+            filters.append("instr(url, ?) = 1")
+            args.append(prefix)
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        with closing(sqlite3.connect(self.path, timeout=30)) as conn:
+            conn.execute("BEGIN")
+            total = conn.execute("SELECT count(DISTINCT url) FROM snapshots" + where, args).fetchone()[0]
+            rows = conn.execute(
+                "SELECT url,id,stamp FROM snapshots WHERE id IN "
+                "(SELECT max(id) FROM snapshots" + where + " GROUP BY url) "
+                "ORDER BY id LIMIT ? OFFSET ?", [*args, limit, offset]
+            ).fetchall()
+            return total, rows
 
     def latest(self):
         with closing(sqlite3.connect(self.path, timeout=30)) as conn:

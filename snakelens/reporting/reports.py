@@ -33,6 +33,20 @@ def metrics(rows):
     )
 
 
+def prioritize(rows):
+    """Rank review actions by observable evidence, without estimating traffic."""
+    for row in rows:
+        position = float(row.get("排名") or 0)
+        if row.get("问题") in {"禁止索引", "正文为空", "无Title"}:
+            priority, reason = 1, "先核实索引意图和页面完整性"
+        elif float(row.get("曝光") or 0) >= 100 and 4 <= position <= 15:
+            priority, reason = 2, "曝光至少 100 次，排名在 4–15 位"
+        else:
+            priority, reason = 3, "常规复核"
+        row.update(复核顺序=priority, 排序依据=reason)
+    rows.sort(key=lambda row: (row["复核顺序"], -float(row.get("曝光") or 0)))
+
+
 def group(rows, key):
     result = defaultdict(list)
     for x in rows:
@@ -41,6 +55,11 @@ def group(rows, key):
 
 
 def build(db, reparse=False, progress=lambda value: None):
+    with db.session() as query:
+        return _build(db, reparse, progress, query)
+
+
+def _build(db, reparse, progress, query):
     c = {**DEFAULT, **db.get("配置", {})}
     pages = db.latest()
     manual = db.get("人工", {})
@@ -65,7 +84,7 @@ def build(db, reparse=False, progress=lambda value: None):
         竞品=competitors,
         抓取队列=[
             dict(URL=u, 深度=d, 状态=s, 错误=e)
-            for u, d, s, e in db.sql("select * from queue")
+            for u, d, s, e in query("select * from queue")
         ],
     )
     for (
@@ -80,7 +99,7 @@ def build(db, reparse=False, progress=lambda value: None):
     queries = group(gsc, "URL")
     valid = {}
     terms = {}
-    cached = dict(db.sql("select url,signature from analysis_cache")) if reparse else {}
+    cached = dict(query("select url,signature from analysis_cache")) if reparse else {}
     writes = []
     precomputed = {}
     settings = [c.get(k) for k in ("分类", "区域", "阈值", "语义阈值")]
@@ -103,10 +122,10 @@ def build(db, reparse=False, progress=lambda value: None):
             signature = hashlib.sha256(dump(["fallback-3",p["版本"],p["最终地址"],
                                              settings, manual.get(u)]).encode()).hexdigest()
             if reparse and cached.get(u) == signature:
-                recovered = json.loads(db.sql("select payload from analysis_cache where url=?",u)[0][0],
+                recovered = json.loads(query("select payload from analysis_cache where url=?",u)[0][0],
                                        object_pairs_hook=keyed)
             else:
-                raw = db.sql("select raw from snapshots where id=?", p["版本"])[0][0]
+                raw = query("select raw from snapshots where id=?", p["版本"])[0][0]
                 recovered = extract(p["最终地址"],raw,c,manual.get(u,{})) if raw else None
                 if reparse and recovered:
                     writes.append((u,signature,dump(recovered)))
@@ -163,13 +182,13 @@ def build(db, reparse=False, progress=lambda value: None):
                 ).hexdigest()
                 if reusable and cached.get(u) == signature:
                     fields, results = json.loads(
-                        db.sql("select payload from analysis_cache where url=?", u)[0][
+                        query("select payload from analysis_cache where url=?", u)[0][
                             0
                         ], object_pairs_hook=keyed
                     )
                     p.update(fields)
                 else:
-                    raw, dom = db.sql(
+                    raw, dom = query(
                         "select raw,dom from snapshots where id=?", p["版本"]
                     )[0]
                     fields = extract(p["最终地址"], dom or raw, c, manual.get(u, {}))
@@ -387,7 +406,7 @@ def build(db, reparse=False, progress=lambda value: None):
         )
     r["历史记录"] = [
         dict(版本=i, URL=u, 时间=t, HTTP=s, 标题=h, 类型=k, 哈希=b)
-        for i, u, t, s, h, k, b in db.sql(
+        for i, u, t, s, h, k, b in query(
             "select id,url,stamp,json_extract(data,'$.HTTP'),json_extract(data,'$.区域.Title'),json_extract(data,'$.类型'),json_extract(data,'$.哈希') from snapshots order by id desc"
         )
     ]
@@ -487,7 +506,7 @@ def build(db, reparse=False, progress=lambda value: None):
                         来源="GSC 与 Title",
                     )
                 )
-    r["优化机会"].sort(key=lambda x: float(x.get("曝光") or 0), reverse=True)
+    prioritize(r["优化机会"])
     from snakelens.audit.matrix import project
     r["区域矩阵"]=[project(x,pages.get(x.get("URL"),{})) for x in r["关键词分布"]]
     return {"概览": [dict(指标=k, 数值=v) for k, v in overview.items()], **r}

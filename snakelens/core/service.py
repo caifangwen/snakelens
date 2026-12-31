@@ -1,3 +1,4 @@
+import ntpath
 import hashlib, sqlite3, re, os
 from filelock import FileLock
 from snakelens.storage.store import DB, root, Path, now, json, dump
@@ -67,7 +68,7 @@ VIEWS = dict(
 
 def path(name):
     Input(project=name)
-    if name != name.strip() or os.path.isreserved(name):
+    if name != name.strip() or ntpath.isreserved(name):
         raise ValueError("无效项目名")
     return root / (name + ".db")
 
@@ -91,6 +92,16 @@ def merge(db, kind, items):
 
 
 from snakelens.reporting.comparisons import compare, gsc_period
+
+
+def paginate(r, rows, q):
+    r.summary = {"total": len(rows)}
+    r.pagination = dict(offset=q.offset, limit=q.limit, total=len(rows))
+    r.data = [
+        {k: v for k, v in x.items() if k in q.fields} if q.fields else x
+        for x in rows[q.offset : q.offset + q.limit]
+    ]
+    return r
 
 
 def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
@@ -187,6 +198,8 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             if base not in VIEWS:
                 return r.fail(2, "未知命令")
             urls = [clean(x) for x in ([q.url] if q.url else []) + q.urls]
+            if cmd == "page context" and not q.url:
+                raise ValueError("需要 --url")
             if action == "import":
                 if not q.file:
                     raise ValueError("需要导入文件")
@@ -247,6 +260,23 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             if not control():
                 r.status = "cancelled"
                 r.metadata["exit_code"] = 7
+                return r
+            if cmd == "history compare" and not gui and not fetch:
+                r.metadata["comparison"] = "原始区域与历史类型保留，评分与映射使用当前规则重算"
+                if not q.page_type and not q.keywords:
+                    rows = list(compare(db, q.url, q.before, q.after))
+                    return paginate(r, [x for x in rows if x["URL"].startswith(q.prefix)], q)
+            # Derived fields must still honor extraction settings and manual edits.
+            if (cmd == "page list" and not fetch and not gui and q.fields and not q.page_type
+                    and not q.keywords and set(q.fields) <= {"URL", "版本", "时间", "page_id"}):
+                total, records = db.page_headers(
+                    clean(q.url) if q.url else "", q.prefix or "", q.limit, q.offset
+                )
+                r.summary = {"total": total}
+                r.pagination = dict(offset=q.offset, limit=q.limit, total=total)
+                for url, version, stamp in records:
+                    row = dict(URL=url, 版本=version, 时间=stamp, page_id=f"{q.project}.{version}")
+                    r.data.append({k: v for k, v in row.items() if k in q.fields})
                 return r
             if q.keywords and base != "mapping":
                 if not q.url:
@@ -410,7 +440,18 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                     saved[q.destination] = pairs
                     db.put("跨站配对", saved)
             rows = data[VIEWS[base]]
-            if base == "coverage" and (target or q.prefix or q.page_type):
+            if cmd == "page context":
+                if target not in pages:
+                    return r.fail(5, "无缓存")
+                sections = ("页面清单", "审计评分", "搜索表现", "技术问题", "优化机会",
+                            "关键词映射", "关键词分布", "历史记录")
+                rows = [dict(row, 数据类别=section) for section in sections
+                        for row in data[section] if keep(row)]
+                if keep(pages[target]):
+                    rows.extend(dict(link, 数据类别="入站内链", 来源页面=link["URL"], URL=target)
+                                for link in data["链接"] if link["内部"]
+                                and link["目标"] == target and link["URL"] != target)
+            elif base == "coverage" and (target or q.prefix or q.page_type):
                 rows = [coverage([x for x in data["关键词分布"] if keep(x)])]
             elif cmd == "history drops":
                 from snakelens.reporting.comparisons import version
@@ -434,9 +475,6 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                         rows.append(dict(URL=u,原分=old,新分=new,复核提示="评分下降超过 10 分"))
             elif cmd == "history compare":
                 rows = list(compare(db, target, q.before, q.after))
-                r.metadata["comparison"] = (
-                    "原始区域与历史类型保留，评分与映射使用当前规则重算"
-                )
             elif cmd == "gsc compare":
                 rows, missed = gsc_period(
                     [x for x in data["GSC"] if keep(x)],
@@ -461,6 +499,10 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                 r.artifacts = [q.output]
             if base in ("audit", "technical", "keywords", "opportunities", "coverage"):
                 issues = [x for x in data["技术问题"] + data["缺失词"] if keep(x)]
+                r.issues_pagination = dict(
+                    offset=q.offset, limit=q.limit, total=len(issues),
+                    has_more=q.offset + q.limit < len(issues),
+                )
                 for x in issues[q.offset : q.offset + q.limit]:
                     name = x.get("问题", x.get("状态"))
                     kw = x.get("关键词", "")
@@ -484,13 +526,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                             recommendation=x.get("建议", "核对页面 " + name),
                         )
                     )
-            r.summary = {"total": len(rows)}
-            r.pagination = dict(offset=q.offset, limit=q.limit, total=len(rows))
-            r.data = [
-                {k: v for k, v in x.items() if k in q.fields} if q.fields else x
-                for x in rows[q.offset : q.offset + q.limit]
-            ]
-            return r
+            return paginate(r, rows, q)
     except (ValueError, KeyError, TypeError) as e:
         return r.fail(2, str(e)[:300])
     except advice.AIPermission as exc:
