@@ -224,7 +224,7 @@ def paint(win):
             "#2a2e35",
             "#414650",
             "#333841",
-            "#612737",
+            "#394351",
             "#ff7680",
         )
         if win.dark
@@ -235,7 +235,7 @@ def paint(win):
             "#f7f9fb",
             "#D8DCE2",
             "#eef1f4",
-            "#FCE8EC",
+            "#E7EBF0",
             "#C51F3A",
         )
     )
@@ -243,7 +243,7 @@ def paint(win):
     QWidget{{font:12px "Microsoft YaHei UI";background:{bg};color:{fg}}}
     QMenuBar,QMenu,QStatusBar{{background:{panel}}}
     QMenuBar::item{{padding:4px 9px}} QMenu::item{{padding:5px 20px}}
-    QMenuBar::item:selected,QMenu::item:selected{{background:{sel};color:{accent}}}
+    QMenuBar::item:selected,QMenu::item:selected{{background:{'#452F38' if win.dark else '#FCE8EC'};color:{accent}}}
     #crawlBar{{background:#242932;border-top:2px solid #C51F3A}}
     #crawlBar QLabel{{background:transparent;color:white;font-weight:700;font-size:13px}}
     #crawlBar QPushButton{{background:#383d46;border:1px solid #525761;color:#fff;padding:4px 11px;border-radius:3px}}
@@ -256,16 +256,16 @@ def paint(win):
     QLineEdit,QComboBox{{padding:3px 6px;border-radius:2px}}
     QLineEdit:focus,QComboBox:focus{{border-color:{accent}}}
     QHeaderView::section{{background:{head};color:{fg};border:none;border-right:1px solid {border};border-bottom:1px solid {border};padding:1px 4px;font-weight:600}}
-    QTreeView::item{{height:25px;padding:0 5px;border-left:3px solid transparent}}
-    QTreeView::item:selected{{border-left:3px solid #C51F3A;font-weight:600}}
+    QTreeView::item{{height:25px;padding:0 6px;border:0}}
     QTreeView::item:has-children{{background:{head}}}
-    QTreeView::item:selected,QTreeView::item:hover{{background:{sel};color:{accent}}}
+    QTreeView::item:hover{{background:{alt}}}
+    QTreeView::item:selected{{background:{sel};color:{fg};font-weight:600;border:0}}
     QTableView::item{{padding:0 3px}} QTableView::item:selected{{background:{sel};color:{fg}}}
-    QTableView::item:focus{{border:1px solid {accent}}}
+    QTableView::item:focus{{border:1px solid {border}}}
     QTabWidget::pane{{border:0}}
     QTabBar::tab{{background:{head};color:{fg};border-top:2px solid transparent;border-right:1px solid {border};padding:5px 11px}}
-    QTabBar::tab:selected{{background:{sel};border-top:2px solid #C51F3A;color:{accent};font-weight:bold}}
-    QTabBar::tab:hover{{background:{sel}}}
+    QTabBar::tab:selected{{background:{panel};border-top:2px solid #C51F3A;color:{accent};font-weight:bold}}
+    QTabBar::tab:!selected:hover{{background:{alt}}}
     QScrollBar:horizontal{{height:12px;background:{head};margin:0}}
     QScrollBar:vertical{{width:12px;background:{head};margin:0}}
     QScrollBar::handle{{background:{"#717a89" if win.dark else "#afb8c4"};border-radius:4px;margin:2px;min-width:20px;min-height:20px}}

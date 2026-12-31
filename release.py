@@ -1,6 +1,6 @@
 from pathlib import Path
 import importlib.metadata as meta
-import os, shutil, subprocess, tempfile, zipfile
+import os, shutil, subprocess, sys, tempfile, zipfile
 
 dest = Path("dist/SnakeLens")
 with tempfile.TemporaryDirectory(prefix="中文 GUI ") as home:
@@ -23,6 +23,8 @@ for f in [
     *Path(".").glob("*.md"),
     Path("API_SCHEMA.json"),
     Path("requirements.lock"),
+    Path("LICENSE"),
+    Path("LGPL-3.0.txt"),
     Path("LICENSE-advertools.txt"),
 ]:
     shutil.copy2(f, docs)
@@ -35,9 +37,25 @@ for item in meta.distributions():
             f.name.lower().startswith(("license", "copying", "notice"))
             and f.locate().is_file()
         ):
-            target = licenses / name
-            target.mkdir(exist_ok=True)
+            # Preserve notices with the same filename in different components.
+            if ".." in f.parts:
+                continue
+            target = licenses / name / f.parent
+            target.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f.locate(), target / f.name)
+for package in ["PySide6_Essentials", "shiboken6"]:
+    target = licenses / package
+    target.mkdir(exist_ok=True)
+    shutil.copy2("LICENSE", target / "GPL-3.0.txt")
+    shutil.copy2("LGPL-3.0.txt", target)
+shutil.copy2(Path(sys.base_prefix) / "LICENSE.txt", licenses / "Python.txt")
+# Package only version-controlled inputs. Local projects and secrets stay out.
+tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf8")
+source = docs / "SnakeLens-source.zip"
+with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as bundle:
+    for name in tracked.split("\0"):
+        if name and not name.startswith(".github/"):
+            bundle.write(name)
 archive = Path("SnakeLens_Windows_x64.zip")
 pending = Path("build") / archive.name
 with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:

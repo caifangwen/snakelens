@@ -7,9 +7,18 @@
 
 <h1 align="center">SnakeLens — Website Intelligence</h1>
 <p align="center"><strong>See Deeper. Rank Smarter.</strong><br>看得更深，优化更智能。</p>
-<p align="center">Windows x64 · Python 3.13 · 作者 Frida</p>
+<p align="center">
+  <a href="LICENSE"><img alt="GPL v3 only" src="https://img.shields.io/badge/license-GPLv3--only-C51F3A?style=flat-square"></a>
+  <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-242932?style=flat-square">
+  <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-242932?style=flat-square&amp;logo=python&amp;logoColor=white">
+  <a href="MCP_TOOLS.md"><img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-242932?style=flat-square"></a>
+  <a href="https://github.com/caifangwen/snakelens/commits/main"><img alt="最近提交" src="https://img.shields.io/github/last-commit/caifangwen/snakelens?style=flat-square&amp;color=C51F3A"></a>
+</p>
+<p align="center"><a href="#快速开始">快速开始</a>　·　<a href="EXAMPLES.md">审计示例</a>　·　<a href="WORKFLOWS.md">工作流</a>　·　<a href="API_SCHEMA.json">数据结构</a>　·　<a href="#版权与许可">版权与许可</a></p>
 
 输入网址，抓取页面并检查标题、正文、内链与关键词覆盖。点击问题行查看原文证据，修复后用历史快照对比变化。数据保存在本机。
+
+![SnakeLens 桌面工作台](assets/workbench.png)
 
 ## 快速开始
 
@@ -22,13 +31,20 @@
 | [MCP](MCP_TOOLS.md) | `snakelens-mcp.exe --read-only`，参考 [Codex 配置](examples/codex.toml) |
 | Python | 在源码根目录运行 `python -m pip install .`，然后使用 `from snakelens import SEOClient` |
 
-[审计示例](EXAMPLES.md) · [工作流](WORKFLOWS.md) · [数据结构](API_SCHEMA.json)
+## 从源码运行
 
-![SnakeLens 桌面工作台](assets/workbench.png)
+在 Windows x64 上安装 Python 3.13，打开 PowerShell 并进入仓库目录。
 
-## 安装与版本
+```powershell
+python -m venv env
+.\env\Scripts\python -m pip install -r requirements.lock
+.\env\Scripts\python main.py
+```
 
-当前实现范围和测试环境见 TEST_REPORT.md。运行版在 dist/SnakeLens，分发时只需一个 ZIP。完整解压到可写目录后双击 SnakeLens.exe，保留同级 _internal。命令行示例见 EXAMPLES.md。离线使用已抓取数据不需要 API Key。
+在 Git 克隆目录运行 `build.bat` 可生成 Windows ZIP。包内 `docs/SnakeLens-source.zip` 包含本次构建的项目源码和测试样本。完整解压后保留同级 `_internal` 目录。离线查看已抓取的数据无需 API Key。
+
+<details>
+<summary><strong>工作台指南 · 页面布局、页面类型与历史档案</strong></summary>
 
 ## 页面布局
 - 左侧按页面类型查看网址数量，点击切换「页面布局」。中间每个 URL 一行，选中后在下方查看「页面关键词」的每个词、所在区域和证据，或打开「评分依据」看分项、权重和计入总分。右侧「页面工作台 → 类型规则」展示参考词量和类型模板。参考词量仅供规划，未填满不扣分。
@@ -54,6 +70,8 @@
 - 「实测页面原文」为当时提取的文本区域，不含完整 HTML。档案保留当时的判断。后续修改映射或重新抓取会生成单独的常规分析，未重新抓取的页面没有新的判断。实测视图随工程备份保留。
 - 使用「项目 → 备份 / 复制」保存工作副本。分发程序包不包含个人工程，迁移到另一台电脑时需另行复制 .db。
 
+</details>
+
 ## 第一次审计
 1. 选择项目菜单新建项目。上方输入完整网址，点开始抓取。默认只抓输入页。在「项目 → 抓取与评分配置」内改深度为 2 可跟踪同主机内链。用上限控制规模。站点地图由抓取菜单导入，单独一次只解析输入框第一个地址。暂停与停止在当前并发批次处理结束后生效，继续未完成队列前不要新开另一批。
 2. 选中页面行自动填入地址，点映射关键词，每行一个。也可在导入菜单选择 UTF-8 CSV 或 XLSX 第一张表。运行包 templates（源码中为 模板）提供空白表及真实报告。多列映射每列是一类词，逗号、分号或换行分隔。单词单行格式的变体用 | 分隔。目标区域如 Title,H1,正文，命中任一视为覆盖。类别可用核心、辅助、规格、问题、应用、服务、分类。模式留空默认精确，也可填词形（英文复数启发式）、短语（连字符）、单位（带属性名的长度、质量或功率）、正则、模糊、语义。意图标签可填导航、信息、交易、商业调研。审核填忽略或不适用会排除。
@@ -63,6 +81,9 @@
 6. 选中问题后用操作菜单转为任务。切到优化任务后通过编辑当前数据表修改状态及备注，先备份。导出 Excel、HTML、JSON 为项目报告，CSV 为当前筛选结果。Excel 每个单元格最多 32767 字符，长文本请保留 JSON。重新抓取后，可在历史记录中按 Ctrl 选择同一网址两行，用操作菜单比较两个版本。
 7. 动态模式需要本机安装 Edge，自动模式仅依据静态文本长度判断。默认只允许公网 HTTP(S)，仅 GUI 可设置允许本机访问回环测试服务。渲染限制同源 GET，页面可能依赖未加载的资源。请只测试有授权的网站，尤其注意动态网页脚本、导入文件、报告和本地数据库的可信性。
 8. 概览下拉框提供 8 种图表，每张最多 7 项。点击条形图跳转对应表并按标签搜索，使用全列文本筛选。右键表头显示和隐藏列，右键单元格复制内容、网址或记录。窗口、分栏、深浅色和列布局保存在 layout.ini。
+
+<details>
+<summary><strong>进阶功能 · 定期复检、本地模型、AI 与 Search Console</strong></summary>
 
 ## 从候选词到定期复检
 1. 在「候选关键词」按来源查看 GSC、竞品缺口和本站高频词。选中行用「关键词」菜单采纳。在「关键词映射」中多选可复制、移动或批量改字段。每次写入校验当前记录，旧的映射 ID 失效后需刷新。
@@ -89,6 +110,8 @@
 - 同步时输入 sc-domain:example.com 或准确网址前缀以及起止日期，确认后才向 Google 发请求。每个日期范围为闭区间。完整同步返回非空结果后，更新同一资源该范围的 API 明细，空响应保留旧数据。刷新后在搜索接口数据查看。项目配置中 GSC资源 设成对应资源才将 API 数据用于概览和机会分析，清空切回外部导入表，两者不会相加。比较 GSC 时段使用有效日期，缺少数据时保留空值。URL 检查由当前网址单独触发，需消耗配额。当前仅对 Web 最终数据按日期、页面、查询、国家、设备维度读取。
 - 调用与授权说明参见 [Search Analytics](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)、[URL Inspection](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect) 与 [Google OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)。
 
+</details>
+
 ## 数据与开发
 已有安装自动沿用旧项目目录。新安装默认 %LOCALAPPDATA%\SnakeLens，每项目一个 .db，jobs.sqlite 保存后台任务。SEO_HOME 环境变量可改目录，所有入口需保持一致。请用菜单备份至新 .db，恢复时选可信副本和新项目名。数据库和报告含明文网页内容，不要公开上传。更新时只替换程序目录。
 
@@ -103,3 +126,9 @@
 - 在关键词映射中选中记录，用关键词菜单批量修改类别或角色。角色决定核心和辅助评分分组，类别决定默认目标区域。自定义目标区域优先。推断词类需要人工复核，修改类别后重新计算。
 - 页面类型旁的“本类抓取与评分”可调整模式、等待选择器、链接发现深度、提取选择器、必需区域与八项权重。自动模式按静态页面分类检查关键元素，必要时启动 Edge。抓取菜单可修正选中页类型，或为当前分类的可见页面建立新队列。全局上限继续生效。
 - 历史档案只有提取区域，无法恢复当时未保存的 DOM。新增字段将在重新抓取后填充。原实测明细保留历史口径，当前布局使用当前配置。
+
+## 版权与许可
+
+**Copyright © 2026 Frida and SnakeLens contributors**
+
+SnakeLens 自有代码采用 [GNU GPL v3.0 only](LICENSE)。允许商业使用和修改。分发受协议约束的修改版时，须保留版权与许可声明，标明变更，并按 GPLv3 提供对应源码。第三方组件及样本的权利归属见 [第三方声明](THIRD_PARTY.md)。
