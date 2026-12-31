@@ -109,6 +109,7 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens tasks create · 优化任务
 - snakelens tasks update · 优化任务
 - snakelens tasks verify · 优化任务
+- snakelens compare sites · 跨站对比
 - snakelens history list · 历史记录
 - snakelens history compare · 历史记录
 - snakelens report export · 概览

@@ -31,7 +31,7 @@ def verify():
         )
 
         def call(*args):
-            r = subprocess.run([*exe, *args], capture_output=True, timeout=90)
+            r = subprocess.run([*exe, *args], capture_output=True, timeout=420 if args[:2] == ('models', 'install') else 90)
             assert r.returncode == 0, (r.stdout[:500], r.stderr[:500])
             return json.loads(r.stdout)["data"]
 

@@ -90,8 +90,37 @@ def add(db, selected, persist=True):
     return created
 
 
+def recheck(db, report):
+    """Verify pending objective fixes once per fresh successful snapshot."""
+    rows = report["优化任务"]
+    pages = {p["URL"]: p for p in report["页面清单"]}
+    changed = False
+    for task in rows:
+        if task["状态"] not in ("待复检", "已完成") or task.get("来源") == "AI":
+            continue
+        page = pages.get(task["URL"])
+        if not page or page.get("错误") or not task.get("初始版本"):
+            continue
+        last = task.get("复检记录") or [{"版本": task["初始版本"]}]
+        if page["版本"] <= last[-1]["版本"]:
+            continue
+        try:
+            apply_change([task], [task["任务ID"]], "", report)
+        except ValueError:
+            continue
+        changed = True
+    if changed:
+        db.put("优化任务", rows)
+
+
 def change(db, ids, status, report=None):
     rows = entries(db)
+    selected = apply_change(rows, ids, status, report)
+    db.put("优化任务", rows)
+    return selected
+
+
+def apply_change(rows, ids, status, report):
     selected = [t for t in rows if t["任务ID"] in ids]
     if not selected or len(selected) != len(set(ids)):
         raise ValueError("任务 ID 不存在")
@@ -157,5 +186,4 @@ def change(db, ids, status, report=None):
             dict(版本=p["版本"], 时间=now(), 证据=evidence, 通过=passed)
         )
         t["状态"] = "已验证" if passed else "待复检"
-    db.put("优化任务", rows)
     return selected

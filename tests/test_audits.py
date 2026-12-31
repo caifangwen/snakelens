@@ -36,6 +36,19 @@ class Audits(unittest.TestCase):
             ),
         )
 
+    def test_automatic_recheck(self):
+        from snakelens.reporting import optimization as tasks
+        self.save(a, "<p>Example</p>")
+        row, = tasks.add(self.db, [dict(URL=a, 问题="H1数量异常")])
+        tasks.change(self.db, [row["任务ID"]], "待复检")
+        self.save(a, "<p>No heading yet</p>")
+        for _ in range(2):
+            tasks.recheck(self.db, reports.build(self.db, True))
+        self.assertEqual(len(tasks.entries(self.db)[0]["复检记录"]), 1)
+        self.save(a, "<h1>Heading</h1>")
+        tasks.recheck(self.db, reports.build(self.db, True))
+        self.assertEqual(tasks.entries(self.db)[0]["状态"], "已验证")
+
     def test_review_batch(self):
         from snakelens.reporting import optimization as tasks
         self.save(a, "<h1>First</h1>")

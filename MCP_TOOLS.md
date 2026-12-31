@@ -3,6 +3,7 @@
 查询工具使用 project、url、limit、offset、fields，默认 25 行，上限 100，读取快照。抓取工具使用 url、project、max_pages（最多 50），静态访问，返回 job_id。concurrency 最多 4。list_local_models 只读模型状态，安装和调用外部 AI 不经 MCP。任务工具用 job_id、project。关键词工具接收字符串数组 keywords 和 url，追加映射，不能读取本地路径。报告使用自动文件名。compare_pages 与 compare_snapshots 按 before 和 after 版本号比较同一 URL，省略则取最近两个版本。compare_gsc_periods 按 split_date 和 days 对比已有搜索数据，不会联网。create_optimization_tasks 按 URL 追加任务。generate_recommendations 返回规则机会。语义工具缺模型返回 9。Schema 校验仅检查 JSON-LD 基本结构。工具输出 Result，错误看 errors 或 MCP isError。
 资源 seo://projects 和 seo://projects/{project_id}，后者可追加 /urls、/keywords、/issues、/tasks、/reports（历史记录）。资源只取首页，分页请使用工具。list_urls 的 page_id 可用于 seo://pages/{page_id}/audit、/content、/keywords，ID 定位 URL，结果基于最新快照。seo://jobs/{job_id} 返回状态。
 ## 工具与服务
+- compare_sites → compare sites
 - get_score_breakdown → breakdown list
 - near_duplicate_pages → near list
 - related_pages → related list

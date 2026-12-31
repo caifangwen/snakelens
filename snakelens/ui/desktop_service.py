@@ -121,6 +121,8 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             urls = [x["URL"] for x in read(arg)] if op == "列表" else arg
             run(db, urls, c, log, control, op == "站点地图")
         data = build(db, True)
+        if op in ("抓取", "续抓", "站点地图", "列表"):
+            optimization.recheck(db, data)
         data["关键词库"] = [
             dict(
                 x,

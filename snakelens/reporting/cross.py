@@ -18,7 +18,7 @@ def similarity(a, b):
     score = 20 * (kind == other and kind != "Unknown")
     if title and headline:
         score += 0.35 * token_sort_ratio(title,headline)
-    score += 25 * len(body & text) / max(1,len(body | text))
+    score += 25 * (n := len(body & text)) / max(1, len(body) + len(text) - n)
     score += 20 * len(keys & topics) / max(1,len(keys | topics))
     return round(score,1)
 
@@ -43,10 +43,12 @@ def compare_sites(left, right, pairs):
         raise ValueError("对比项目缺少有效快照")
     if set(pairs)-own.keys() or set(pairs.values())-rival.keys():
         raise ValueError("配对 URL 缺少有效快照")
+    # Stable ordering breaks similarity ties deterministically.
+    candidates = sorted(rival)
     for url,(page, vector, original, plan) in own.items():
         target = pairs.get(url)
         if not target:
-            target = max(rival,key=lambda u: similarity(vector,rival[u][1]))
+            target = max(candidates,key=lambda u: similarity(vector,rival[u][1]))
         other, other_vector, previous, _ = rival[target]
         confidence = similarity(vector,other_vector)
         row = dict(URL=url, 对比页面=target, 配对="手动" if url in pairs else "推荐",

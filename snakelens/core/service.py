@@ -295,6 +295,8 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                     log(payload)
 
             data = build(source, True, progress)
+            if fetched:
+                optimization.recheck(db, data if source is db else build(db, True))
             for rec in data["页面清单"]:
                 rec["page_id"] = f"{q.project}.{rec['版本']}"
             if cmd == "ai analyze":
