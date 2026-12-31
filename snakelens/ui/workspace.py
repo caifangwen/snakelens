@@ -456,6 +456,10 @@ def matches(r, label):
 def filter_issue(w, label):
     if not label or w.busy:
         return
+    from snakelens.ui.action_center import REPORTS
+    if label in REPORTS:
+        w.load(label)
+        return
     if label in w.data and label not in CHECKS:
         workbench.choose(w, label)
         return
@@ -496,6 +500,10 @@ def refresh(w):
     item("已检测", f"{done/n:.1%}" if n else "—", "已检测")
     item("关键词覆盖率", cov or "—", "覆盖率")
     item("平均评分", avg or "—", "审计评分")
+    item("优化工作台")
+    item("我的待办", len(w.data.get("我的待办", [])), "我的待办")
+    item("快照变化", "最近两版", "快照变化")
+    item("搜索机会", "按查询汇总", "搜索机会")
     item("优先级 · 按页")
     for k in ("P0", "P1", "P2", *CHECKS):
         item(k, sum(bool(matches(r, k)) for r in rows), k)
@@ -703,6 +711,15 @@ def guide(w):
             w.filter_archive()
 
         actions = [("清除筛选", clear)]
+    elif name == "我的待办":
+        state, info = "暂无待办", "从优化机会、快照变化或搜索机会中选中记录，右键转为任务。"
+        actions = [("快照变化", lambda: w.load("快照变化")), ("搜索机会", lambda: w.load("搜索机会"))]
+    elif name == "搜索机会":
+        state = "没有符合条件的查询" if data.get("GSC") else "暂无搜索数据"
+        info = "使用当前资源或导入表。曝光至少 100 次，且排名 4–15 或点击率低于 2%。"
+    elif name == "快照变化":
+        state = "暂无变化" if pages else "暂无快照"
+        info = "对比各页面最近两次采集。没有新快照时，请先抓取页面。"
     elif name in ("词组明细","词组分布"):
         state,info="缺少数据","请先添加词组，核对页面类型、URL 范围和启用状态。逐页规划优先。"
         actions=[("批量词组",w.edit_groups)]

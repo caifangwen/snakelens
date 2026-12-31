@@ -258,6 +258,9 @@ class Window(QMainWindow):
                 "操作",
                 {
                     "修订行业词典": self.dictionary,
+                    "我的待办": lambda: workbench.choose(self, "我的待办"),
+                    "快照变化": lambda: self.load("快照变化"),
+                    "搜索机会": lambda: self.load("搜索机会"),
                     "本地优化助手": self.local_advice,
                     "全站洞察": self.insights,
                     "另存精简副本": self.archive_copy,
@@ -489,7 +492,11 @@ class Window(QMainWindow):
             menu.addAction(
                 "复制网址", lambda: QApplication.clipboard().setText(row["URL"])
             )
-            menu.addAction("选中行转任务", self.tasks)
+            if self.view_name in ("我的待办", "优化任务"):
+                menu.addAction("更新任务状态", lambda: self.change_tasks())
+                menu.addAction("按新快照复检", lambda: self.change_tasks(True))
+            else:
+                menu.addAction("选中行转任务", self.tasks)
         menu.exec(self.table.viewport().mapToGlobal(position))
 
     def columns_menu(self, pos):
@@ -702,6 +709,8 @@ class Window(QMainWindow):
         for item in data.get("区域矩阵",[]):self.by_url[item["URL"]].append(item)
         self.data=data
         workspace.refresh(self)
+        if getattr(self, "current_op", "") == "任务":
+            workbench.choose(self, "我的待办")
         if data["项目配置"][0].get("单站") and "页面布局" in data:
             data = {"页面布局": data["页面布局"], **data}
         if "实测概览" in data and not data.get("页面清单"):
@@ -709,6 +718,7 @@ class Window(QMainWindow):
             visible = list(data)[:end] + [
                 "类型规则",
                 "关键词映射",
+                "我的待办",
                 "优化任务",
                 "项目配置",
                 "人工规则",
@@ -1536,8 +1546,8 @@ class Window(QMainWindow):
 
     def change_tasks(self, verify=False):
         rows = self.selected()
-        if not rows or self.nav.currentItem().text() != "优化任务":
-            return self.failed("请在优化任务中选择任务")
+        if not rows or self.nav.currentItem().text() not in ("优化任务", "我的待办"):
+            return self.failed("请在我的待办或优化任务中选择任务")
         if verify:
             status = "已验证"
         else:
@@ -1554,10 +1564,14 @@ class Window(QMainWindow):
         self.load("状态", ([x["任务ID"] for x in rows], status))
 
     def tasks(self):
+        if self.view_name in ("我的待办", "优化任务"):
+            return self.failed("已是任务，请使用更新任务状态")
         rows = [
             self.grid.rows[self.proxy.mapToSource(i).row()]
             for i in self.table.selectionModel().selectedRows()
         ]
+        if not rows:
+            return self.failed("请先选择需要转为任务的记录")
         if self.nav.currentItem().text() == "AI建议":
             pending = [x for x in rows if x.get("状态") == "待处理"]
             if not pending:

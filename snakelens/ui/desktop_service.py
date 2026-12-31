@@ -6,6 +6,12 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
     with locked(project):
         db = DB(path(project))
         c = {**DEFAULT, **db.get("配置", {})}
+        from snakelens.ui import action_center
+        if op in action_center.REPORTS:
+            try:
+                return op, action_center.report(db, op, c, control)
+            except InterruptedError:
+                return None
         if op == "配置":
             c = {**DEFAULT, **arg}
             if set(arg) - set(DEFAULT):
@@ -158,6 +164,7 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             return None
         if op in ("抓取", "续抓", "站点地图", "列表") or (op=="启动审计" and arg[1]!="本地快照"):
             optimization.recheck(db, data)
+        data["我的待办"] = action_center.pending(data["优化任务"])
         data["关键词库"] = [
             dict(
                 x,
