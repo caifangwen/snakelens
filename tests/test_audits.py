@@ -44,6 +44,14 @@ class Audits(unittest.TestCase):
         self.assertIn("CPU",m.sample(self.db.path))
         self.assertGreater(m.speed,0)
 
+    def test_insights(self):
+        from snakelens.ui.insights import matrix,daily
+        sample = dict(关键词分布=[dict(类别="核心",类型="产品",状态=x)
+            for x in ("精确覆盖","未覆盖","未执行检测")],
+            GSC=[dict(日期="2026-10-01",点击=0),dict(日期="2026-10-02")])
+        self.assertEqual(matrix(sample)[1],[["产品",50]])
+        self.assertEqual(daily(sample),[("2026-10-01",0),("2026-10-02",None)])
+
     def test_local_variants(self):
         from snakelens.audit.scoring import match
         config = dict(DEFAULT, 行业词典={"pump":["液泵"]})

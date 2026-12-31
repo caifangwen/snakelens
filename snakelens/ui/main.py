@@ -250,6 +250,7 @@ class Window(QMainWindow):
                 "操作",
                 {
                     "修订行业词典": self.dictionary,
+                    "全站洞察": self.insights,
                     "另存精简副本": self.archive_copy,
                     "定期复检": self.schedule,
                     "网站结构与主题导航": lambda: Graph(
@@ -537,6 +538,26 @@ class Window(QMainWindow):
                 lexicon.pop(key,None)
             self.load("配置",dict(self.data["项目配置"][0],行业词典=lexicon))
 
+    def insights(self):
+        project = self.project.currentText()
+        url = self.url.text().strip()
+        def load_scores(log, control):
+            from snakelens.reporting.comparisons import version
+            from snakelens.audit.crawl import DEFAULT
+            db = DB(path(project))
+            config = {**DEFAULT, **db.get("配置", {})}
+            plan = [x for x in db.get("关键词映射") if x["URL"] == url]
+            manual = db.get("人工",{}).get(url,{})
+            ids = db.sql("select id from snapshots where url=? order by id desc limit 30",url)
+            points = []
+            for i, in reversed(ids):
+                if not control():
+                    return None
+                stamp, row = version(db,url,i,config,manual,plan)
+                points.append(dict(时间=stamp,评分=row.get("当前规则.评分")))
+            return ("评分趋势", points)
+        self.start(load_scores)
+
     def archive_copy(self):
         keep, ok = QInputDialog.getInt(self, "精简副本", "每页保留最新版本数，原库不变", 3, 1, 10000)
         if ok:
@@ -599,6 +620,12 @@ class Window(QMainWindow):
         if isinstance(data, tuple):
             name, rows = data
             self.data[name] = rows
+            if name == "评分趋势":
+                from snakelens.ui.insights import Insights
+                dialog = Insights(self,self.data)
+                dialog.setAttribute(Qt.WA_DeleteOnClose)
+                dialog.show()
+                return
             if not self.nav.findItems(name, Qt.MatchExactly):
                 self.nav.addItem(name)
             self.nav.setCurrentItem(self.nav.findItems(name, Qt.MatchExactly)[0])
