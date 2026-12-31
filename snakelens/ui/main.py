@@ -940,7 +940,7 @@ class Window(QMainWindow):
             self.load("映射", (self.url.text(), t))
 
     def import_file(self, k):
-        f = QFileDialog.getOpenFileName(self, "导入", "", "数据 (*.xlsx *.csv *.txt)")[
+        f = QFileDialog.getOpenFileName(self, "导入", "", "排名 (*.xlsx *.csv *.json)" if k == "SERP" else "数据 (*.xlsx *.csv *.txt)")[
             0
         ]
         if f:

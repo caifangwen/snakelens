@@ -36,6 +36,18 @@ class Audits(unittest.TestCase):
             ),
         )
 
+    def test_markets(self):
+        from snakelens.reporting.search import organic, distribution
+        rows = list(organic(dict(search_parameters=dict(q="a"),
+            organic_results=[dict(link=a, position=4), dict(link="https://other.org/", position=1)])))
+        rows.append(dict(rows[0], 国家="UK"))
+        first, second = distribution(rows, {}, home)
+        self.assertEqual(first["落后位次"], 3)
+        self.assertIsNone(second["竞品排名"])
+        self.save(a, "<h1>A</h1>")
+        self.db.put("GSC", [dict(URL=a, 曝光=120, 点击=0), dict(URL=a, 曝光=120)])
+        self.assertEqual(sum("点击率低于" in x["问题"] for x in self.call("opportunities list")), 1)
+
     def test_cross(self):
         self.save(a, "<h1>Alpha</h1>")
         own = self.db

@@ -198,9 +198,13 @@ class Client:
         from playwright.sync_api import sync_playwright
 
         c = self.c
+        import os
+        channel = os.getenv("SNAKELENS_BROWSER", "msedge")
+        if channel not in ("msedge", "chrome"):
+            raise ValueError("动态浏览器仅支持 msedge 或 chrome")
         with sync_playwright() as p:
             browser = p.chromium.launch(
-                channel="msedge",
+                channel=channel, timeout=15000,
                 headless=True,
                 args=[
                     "--disable-background-networking",

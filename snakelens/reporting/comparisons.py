@@ -131,5 +131,11 @@ def gsc_period(rows, split, days, country="", device=""):
                     ),
                 }
             )
+        flags = []
+        if (values["排名变化"] or 0) > 0:
+            flags.append("排名下降")
+        if (values["点击变化"] or 0) < 0:
+            flags.append("点击减少")
+        values["复核提示"] = flags
         results.append(values)
     return results, missing

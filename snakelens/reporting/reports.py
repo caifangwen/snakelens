@@ -348,19 +348,8 @@ def build(db, reparse=False, progress=lambda value: None):
         样本孤页=sum(x["样本孤页"] for x in r["网站架构"]),
         待复核关键词=sum(x["状态"] == "待人工确认" for x in r["关键词分布"]),
     )
-    r["SERP分布"] = []
-    for keyword, results in group(r["SERP"], "关键词").items():
-        observed = Counter(
-            valid[x["URL"]]["类型"] for x in results if x.get("URL") in valid
-        )
-        r["SERP分布"].append(
-            dict(
-                关键词=keyword,
-                导入数=len(results),
-                已抓取=sum(observed.values()),
-                类型分布=dict(observed),
-            )
-        )
+    from snakelens.reporting.search import distribution
+    r["SERP分布"] = list(distribution(r["SERP"], valid, c["站点"]))
     r["页面类型统计"] = [
         dict(
             类型=k,
@@ -412,6 +401,10 @@ def build(db, reparse=False, progress=lambda value: None):
         title = norm(valid[k]["区域"]["Title"])
         for row in g:
             query = row.get("关键词")
+            stats = metrics([row])
+            if (stats["曝光"] or 0) >= 100 and stats["CTR"] is not None and stats["CTR"] < .02:
+                r["优化机会"].append(dict(row, CTR=stats["CTR"], 来源="GSC",
+                    问题="曝光达到100且点击率低于2%，结合排名复核标题与摘要"))
             if (
                 query
                 and row.get("曝光")

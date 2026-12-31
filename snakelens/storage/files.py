@@ -86,6 +86,13 @@ def export(path, data):
 
 def read(path, sheet=None, header_only=False):
     p = Path(path)
+    if p.suffix.lower() == ".json":
+        import json
+        from snakelens.reporting.search import organic
+        rows = list(organic(json.loads(p.read_text("utf-8-sig"))))
+        if not rows:
+            raise ValueError("未找到自然排名")
+        return rows
     if p.suffix.lower() == ".xlsx":
         w = xl.load_workbook(p, read_only=True, data_only=True)
         try:
