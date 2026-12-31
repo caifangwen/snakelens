@@ -43,8 +43,32 @@ for site in sites:
     print(site, len(rows), sum(x["规划"] for x in rows), cnt, flush=True)
     assert all(x["SEO评分"] is None for x in rows if x["页面类型"] == "未测")
     assert sum(x["规划"] for x in rows) == len(w.data["原实测明细"])
-    for i in range(1, w.types.topLevelItemCount()):
-        it = w.types.topLevelItem(i)
+    assert set(FIELDS) <= set(w.type_items)
+    assert w.tree_items["页面布局"].parent().text(0) == "核心审计"
+    assert not w.tree_items["GSC"].parent().isExpanded()
+    assert len(w.type_items) == len(cnt.keys() | set(FIELDS)) + 1
+    for tree, group in [
+        (w.types, w.type_items["服务"].parent()),
+        (w.tree, w.tree_items["GSC"].parent()),
+    ]:
+        assert not group.isExpanded()
+        for expanded in (True, False):
+            tree.scrollToItem(group)
+            a.processEvents()
+            QTest.mouseClick(
+                tree.viewport(),
+                Qt.LeftButton,
+                Qt.NoModifier,
+                tree.visualItemRect(group).center(),
+            )
+            a.processEvents()
+            assert group.isExpanded() == expanded, group.text(0)
+            assert w.view_name == "页面布局"
+    for key, it in w.type_items.items():
+        if not key:
+            continue
+        if it.parent():
+            it.parent().setExpanded(True)
         kind = it.data(0, Qt.UserRole)
         w.types.scrollToItem(it)
         QTest.mouseClick(
@@ -71,5 +95,5 @@ for site in sites:
         w.tree.setCurrentItem(w.tree_items[view])
         a.processEvents()
         assert w.grid.keys == page_panel.COLUMN_SETS[view]
-    print("passed", site, w.types.topLevelItemCount(), flush=True)
+    print("passed", site, len(w.type_items), flush=True)
 w.close()

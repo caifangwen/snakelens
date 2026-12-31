@@ -484,11 +484,11 @@ class Window(QMainWindow):
     def finish(self):
         self.busy = False
         if getattr(self, "pending_profile", "") and self.view_name in page_panel.LAYOUT:
-            for i in range(self.types.topLevelItemCount()):
-                item = self.types.topLevelItem(i)
-                if item.data(0, Qt.UserRole) == self.pending_profile:
-                    self.types.setCurrentItem(item)
-                    break
+            item = self.type_items.get(self.pending_profile)
+            if item:
+                if item.parent():
+                    item.parent().setExpanded(True)
+                self.types.setCurrentItem(item)
         self.pending_profile = ""
         self.controls(False)
         self.project.setEnabled(True)

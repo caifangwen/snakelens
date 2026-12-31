@@ -48,7 +48,14 @@ def setup(w, box):
     w.profile = ""
     w.types = QTreeWidget()
     w.types.setHeaderLabels(["页面类型", "页数"])
-    w.types.setRootIsDecorated(False)
+    w.type_items = {}
+    w.types.setIndentation(11)
+    w.types.setExpandsOnDoubleClick(False)
+    w.types.itemClicked.connect(
+        lambda item, col: (
+            item.setExpanded(not item.isExpanded()) if item.childCount() else None
+        )
+    )
     w.types.setFixedWidth(153)
     w.types.setUniformRowHeights(True)
     w.types.header().setFixedHeight(26)
@@ -66,6 +73,8 @@ def select(w, item):
     if not item or not w.data or w.busy:
         return
     kind = item.data(0, Qt.UserRole)
+    if kind is None:
+        return
     if w.view_name not in LAYOUT:
         workbench.choose(w, "页面布局")
     combo = w.archive_filters["页面类型"]
@@ -100,8 +109,21 @@ def sync(w, name):
         if w.type_source is not source:
             w.type_source = source
             w.types.clear()
+            w.type_items.clear()
             counts = Counter(x["页面类型"] for x in source)
-            order = list(FIELDS)
+            groups = {
+                "产品与分类": "产品 产品分类 产品列表 集合 产品标签",
+                "博客与资讯": "博客 博客分类 博客列表",
+                "专题与资源": "专题 支柱 指南 对比 资源 作者 标签",
+                "服务与方案": "服务 服务列表 解决方案 应用 案例 落地页",
+                "企业与支持": "品牌 关于 联系 FAQ 政策",
+                "站内功能": "搜索 分页 筛选 购物车",
+                "待处理": "待确认 未测",
+            }
+            known = set(" ".join(groups.values()).split()) | {"首页", ""}
+            extra = sorted((set(counts) | set(FIELDS)) - known)
+            if extra:
+                groups["其他"] = " ".join(extra)
             labels = {
                 "产品": "产品详情页",
                 "产品分类": "产品分类页",
@@ -111,17 +133,38 @@ def sync(w, name):
                 "关于": "关于我们",
                 "联系": "联系我们",
             }
-            for k in [""] + order + sorted(set(counts) - set(order)):
+
+            def add(parent, k):
                 item = QTreeWidgetItem(
-                    w.types,
+                    parent,
                     [
                         labels.get(k, k) if k else "全部页面",
                         str(counts[k] if k else len(source)),
                     ],
                 )
+                w.type_items[k] = item
                 item.setData(0, Qt.UserRole, k)
+                if k and not counts[k]:
+                    from PySide6.QtGui import QColor
+
+                    item.setForeground(1, QColor("#85909e"))
                 item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-        w.types.setCurrentItem(w.types.topLevelItem(0) if name in LAYOUT else None)
+
+            add(w.types, "")
+            add(w.types, "首页")
+            for title, keys in groups.items():
+                kinds = extra if title == "其他" else keys.split()
+                total = sum(counts[k] for k in kinds)
+                parent = QTreeWidgetItem(w.types, [title, str(total)])
+                parent.setFlags(parent.flags() & ~Qt.ItemIsSelectable)
+                parent.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+                font = parent.font(0)
+                font.setBold(True)
+                parent.setFont(0, font)
+                for k in kinds:
+                    add(parent, k)
+                parent.setExpanded(title in ("产品与分类", "博客与资讯", "待处理"))
+        w.types.setCurrentItem(w.type_items[""] if name in LAYOUT else None)
 
 
 def setup_tabs(w):

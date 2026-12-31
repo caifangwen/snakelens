@@ -71,11 +71,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
         ("产品列表", "产品链接数", "1"),
         ("博客", "更新日期", "Dec 30"),
     ]:
-        item = next(
-            w.types.topLevelItem(i)
-            for i in range(w.types.topLevelItemCount())
-            if w.types.topLevelItem(i).data(0, Qt.UserRole) == kind
-        )
+        item = w.type_items[kind]
         w.types.setCurrentItem(item)
         a.processEvents()
         assert w.proxy.rowCount() == 1, [

@@ -3,34 +3,37 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QBrush
 
 GROUPS = [
-    ("页面工作台", "页面布局 最新页面布局 类型规则"),
     (
-        "实测数据",
-        "实测概览 实测页面 P0优先 核心规划 实测主词 实测次词 实测全部词条 实测页面原文",
+        "核心审计",
+        "概览 页面布局 页面清单 关键词映射 关键词分布 覆盖率 审计评分 技术问题",
     ),
     (
-        "匹配与异常",
-        "核心主词缺口 核心次词缺口 精确匹配缺口 仅变体命中 同站其他页命中 未测页面 实测索引提示",
-    ),
-    ("页面分类", "实测页面类型 分类待确认 页面类型统计"),
-    ("网站抓取", "概览 页面清单 抓取队列 内容区域 历史记录 历史对比"),
-    (
-        "关键词",
-        "关键词库 关键词映射 关键词分布 覆盖率 缺失词 匹配证据 候选关键词 映射检查 匹配复核记录 堆砌线索 蚕食线索 语义分析 语义匹配",
+        "抓取与历史",
+        "最新页面布局 页面类型统计 抓取队列 内容区域 历史记录 历史对比 实测概览 实测页面 实测页面原文 原实测明细 实测页面类型 分类待确认",
     ),
     (
-        "内容分析",
-        "审计评分 评分明细 内容质量 搜索意图 内容缺口 主题集群 近似正文 重复内容 主题关系 主题架构",
+        "关键词分析",
+        "关键词库 缺失词 匹配证据 候选关键词 映射检查 匹配复核记录 堆砌线索 蚕食线索 语义分析 语义匹配 关键词规划",
     ),
-    ("技术审计", "技术问题 索引检查 语言关系 结构化数据 结构化校验"),
-    ("链接结构", "网站架构 链接 内链问题 内链建议"),
     (
-        "搜索表现",
+        "历史词条",
+        "P0优先 核心规划 实测主词 实测次词 实测全部词条 核心主词缺口 核心次词缺口 精确匹配缺口 仅变体命中 同站其他页命中 未测页面 实测索引提示",
+    ),
+    (
+        "内容与主题",
+        "评分明细 内容质量 搜索意图 内容缺口 主题集群 近似正文 重复内容 主题关系 主题架构",
+    ),
+    (
+        "技术与链接",
+        "索引检查 语言关系 结构化数据 结构化校验 网站架构 链接 内链问题 内链建议",
+    ),
+    (
+        "搜索与竞品",
         "搜索表现 GSC GSC导入 搜索接口数据 Google索引 查询表现 排名切换 SERP SERP分布 竞品 竞品对比",
     ),
     (
         "任务与设置",
-        "关键词规划 优化机会 优化任务 AI建议 后台任务 模型管理 项目配置 人工规则",
+        "类型规则 优化机会 优化任务 AI建议 后台任务 模型管理 项目配置 人工规则",
     ),
 ]
 
@@ -40,11 +43,11 @@ def grouping(name):
         if name.replace(" ", "") in names.split():
             return title
     if "GSC" in name or "查询" in name:
-        return "搜索表现"
+        return "搜索与竞品"
     if "任务" in name:
         return "任务与设置"
     if "历史" in name or "比较" in name:
-        return "网站抓取"
+        return "抓取与历史"
     return "其他"
 
 
@@ -62,7 +65,7 @@ def setup(win, box, split):
     right.setSpacing(0)
     right.setContentsMargins(0, 0, 0, 0)
     win.tree = QTreeWidget()
-    win.tree.setHeaderLabels(["功能概览", "记录数"])
+    win.tree.setHeaderLabels(["审计导航", "记录数"])
     win.tree.header().setFixedHeight(26)
     win.tree.setIndentation(11)
     win.tree.setUniformRowHeights(True)
@@ -115,6 +118,10 @@ def sync(win, name):
                 font = root.font(0)
                 font.setBold(True)
                 root.setFont(0, font)
+                if key == "核心审计":
+                    order = GROUPS[0][1].split()
+                    groups[key].sort(key=lambda x: order.index(x[0]))
+                    root.setForeground(0, QBrush(QColor("#db3149")))
                 for title, count in groups[key]:
                     it = QTreeWidgetItem(root, [title, format(count, ",")])
                     it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
@@ -132,11 +139,13 @@ def sync(win, name):
                     ):
                         it.setForeground(1, QBrush(QColor("#ef4654")))
                     win.tree_items[title] = it
-                root.setExpanded(True)
+                root.setExpanded(key == "核心审计")
         if name in win.tree_items:
             child = win.tree_items[name]
             win.tree.setCurrentItem(child)
-            child.parent().setExpanded(True)
+            for i in range(win.tree.topLevelItemCount()):
+                root = win.tree.topLevelItem(i)
+                root.setExpanded(root.text(0) == "核心审计" or root == child.parent())
             win.tree.scrollToItem(child)
             parent = child.parent()
             names = [parent.child(i).text(0) for i in range(parent.childCount())]
