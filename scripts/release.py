@@ -19,6 +19,7 @@ for name, target in [("模板", "templates"), ("examples", "examples")]:
 docs = dest / "docs"
 docs.mkdir(exist_ok=True)
 shutil.copytree("assets", docs / "assets", dirs_exist_ok=True)
+shutil.copytree("examples", docs / "examples", dirs_exist_ok=True)
 for f in [
     *Path(".").glob("*.md"),
     Path("API_SCHEMA.json"),

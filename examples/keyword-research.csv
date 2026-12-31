@@ -1,0 +1,5 @@
+﻿URL,关键词,类别,角色,意图,权重,目标区域,模式,变体,来源
+https://example.org/pumps/,industrial water pump,分类,核心,商业调研,3,"Title,H1,分类介绍",词形,,sample
+https://example.org/pumps/ab-120/,AB-120,型号,核心,交易,3,"Title,H1,型号",型号,,sample
+https://example.org/pumps/ab-120/,stainless steel pump,属性,辅助,交易,1,"规格,正文",短语,stainless-steel pump,sample
+https://example.org/guides/pump-sizing/,how to size a water pump,问题,核心,信息,2,"Title,H1,导言",精确,,sample
