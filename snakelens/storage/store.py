@@ -20,6 +20,26 @@ def dump(x):
     return json.dumps(x, ensure_ascii=False)
 
 
+import zlib
+
+def compact(text):
+    if isinstance(text, str) and 1024 <= len(text) <= 16000000:
+        packed = zlib.compress(text.encode(), 1)
+        if len(packed) < len(text):
+            return b"SLZ1" + packed
+    return text
+
+
+def unpack(value):
+    if isinstance(value, bytes) and value.startswith(b"SLZ1"):
+        stream = zlib.decompressobj()
+        data = stream.decompress(value[4:], 64000000)
+        if not stream.eof:
+            raise ValueError("快照过大或损坏")
+        return data.decode()
+    return value
+
+
 class DB:
     def __init__(self, path):
         self.path = path
@@ -34,7 +54,10 @@ class DB:
 
     def sql(self, s, *args):
         with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
-            return c.execute(s, args).fetchall()
+            cursor = c.execute(s, args)
+            if cursor.description and any(col[0] in ("raw","dom") for col in cursor.description):
+                return [tuple(map(unpack, row)) for row in cursor]
+            return cursor.fetchall()
 
     def get(self, k, default=None):
         rows = self.sql("select items from records where kind=?", k)
@@ -66,8 +89,8 @@ class DB:
             "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
             url,
             now(),
-            raw,
-            dom,
+            compact(raw),
+            compact(dom),
             dump(data),
         )
 
@@ -82,7 +105,7 @@ class DB:
         with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
             c.execute(
                 "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
-                (url, now(), raw, dom, dump(data)),
+                (url, now(), compact(raw), compact(dom), dump(data)),
             )
             c.executemany("insert or ignore into queue values(?,?,'等待','')", children)
             c.execute(
@@ -96,12 +119,31 @@ class DB:
                 c.executemany("replace into analysis_cache values(?,?,?)", items)
 
     def latest(self):
-        return {
-            u: dict(json.loads(d), 时间=t, 版本=i)
-            for i, u, t, d in self.sql(
-                "select id,url,stamp,data from snapshots where id in (select max(id) from snapshots group by url)"
-            )
-        }
+        with closing(sqlite3.connect(self.path, timeout=30)) as conn:
+            return {u: dict(json.loads(d), 时间=t, 版本=i)
+                    for i,u,t,d in conn.execute(
+                        "select id,url,stamp,data from snapshots where id in (select max(id) from snapshots group by url)")}
+
+    def archive(self, path, keep):
+        """Create a compact working copy, retaining the newest N snapshots per URL."""
+        if keep < 1:
+            raise ValueError("至少保留一版")
+        dest = Path(path)
+        with dest.open("xb"):
+            pass
+        self.backup(dest)
+        with closing(sqlite3.connect(dest)) as conn, conn:
+            conn.execute("delete from analysis_cache")
+            conn.execute("""delete from snapshots where id in
+                (select id from (select id,row_number() over(partition by url order by id desc) n
+                 from snapshots) where n>?)""", (keep,))
+            for i, raw, dom in conn.execute("select id,raw,dom from snapshots order by id"):
+                conn.execute("update snapshots set raw=?,dom=? where id=?",
+                             (compact(raw), compact(dom), i))
+            conn.commit()
+            conn.execute("vacuum")
+            if conn.execute("pragma integrity_check").fetchone() != ("ok",):
+                raise ValueError("副本校验失败")
 
     def backup(self, path):
         with closing(sqlite3.connect(self.path)) as a, closing(

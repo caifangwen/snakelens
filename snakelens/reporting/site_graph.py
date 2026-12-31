@@ -72,13 +72,17 @@ def analyze(report, pages, rivals, site):
             issues.append(dict(URL=u, 目标=v, 问题=flag, 锚文本=label, 区域=source))
     for label, targets in destinations.items():
         if len(targets) > 1:
-            for v in sorted(targets):
+            ordered = sorted(targets)
+            preview = ordered[:30]
+            for v in ordered:
                 issues.append(
                     dict(
                         URL=v,
                         问题="正文相同锚文本指向多个页面",
                         锚文本=label,
-                        目标列表=sorted(targets),
+                        目标列表=preview,
+                        目标总数=len(ordered),
+                        仅展示前30项=len(ordered)>30,
                     )
                 )
     for v, counts in anchors.items():

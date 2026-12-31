@@ -147,6 +147,8 @@ class Client:
             )
             try:
                 b = r.read(8000001)
+                from snakelens.core.resources import downloaded
+                downloaded(len(b))
                 if len(b) > 8000000:
                     raise ValueError("响应超过 8 MB")
                 return r.status, r.headers, b
@@ -389,6 +391,8 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
                 if "错误" in item[3]:
                     log(item[3]["错误"])
                 db.commit_page(*item)
+                from snakelens.core.resources import completed as count_page
+                count_page()
                 completed += 1
                 if progress:
                     counts = dict(

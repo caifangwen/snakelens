@@ -36,6 +36,24 @@ class Audits(unittest.TestCase):
             ),
         )
 
+    def test_resource_counters(self):
+        from snakelens.core.resources import Meter, completed, downloaded
+        m = Meter()
+        completed()
+        downloaded(123)
+        self.assertIn("CPU",m.sample(self.db.path))
+        self.assertGreater(m.speed,0)
+
+    def test_compact_copy(self):
+        for body in ("old", "中文" * 1000):
+            self.db.save(a, body, "", {"URL":a})
+        out = service.path("archive")
+        self.db.archive(out, 1)
+        self.assertEqual(DB(out).sql("select raw from snapshots"), [(body,)])
+        self.assertEqual(len(self.db.sql("select raw from snapshots")), 2)
+        with self.assertRaises(FileExistsError):
+            self.db.archive(out, 1)
+
     def test_automatic_recheck(self):
         from snakelens.reporting import optimization as tasks
         self.save(a, "<p>Example</p>")

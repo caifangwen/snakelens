@@ -152,6 +152,13 @@ def target_for(kind, cat):
     )
 
 
+from functools import lru_cache
+
+@lru_cache(maxsize=512)
+def count_label(region):
+    return region + "次数"
+
+
 def match(row, p, c):
     k = row["关键词"].strip()
     if not k:
@@ -346,7 +353,7 @@ def match(row, p, c):
         证据位置=anchored,
         证据=evidence or [a[x][:240] for x in found],
         建议="" if found else "核查意图及 " + ",".join(targets),
-        **{x + "次数": v for x, v in counts.items()}
+        **{count_label(x): v for x, v in counts.items()}
     )
 
 

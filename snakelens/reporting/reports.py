@@ -83,6 +83,15 @@ def build(db, reparse=False, progress=lambda value: None):
     writes = []
     precomputed = {}
     settings = [c.get(k) for k in ("分类", "区域", "阈值", "语义阈值")]
+    # Reuse a bounded pool of schema keys across SQLite JSON cache rows.
+    from functools import lru_cache
+    @lru_cache(maxsize=1024)
+    def shared(key):
+        return key
+
+    def keyed(pairs):
+        return {shared(k):v for k,v in pairs}
+
     for idx, (u, p) in enumerate(pages.items()):
         if idx % 10 == 0:
             progress(dict(stage="页面分析", pages=idx, total_pages=len(pages)))
@@ -118,7 +127,7 @@ def build(db, reparse=False, progress=lambda value: None):
                     fields, results = json.loads(
                         db.sql("select payload from analysis_cache where url=?", u)[0][
                             0
-                        ]
+                        ], object_pairs_hook=keyed
                     )
                     p.update(fields)
                 else:
@@ -185,6 +194,7 @@ def build(db, reparse=False, progress=lambda value: None):
         r["关键词分布"].append(
             precomputed.get(id(row)) or match(row, valid.get(row["URL"]), c)
         )
+    precomputed.clear()
     progress(dict(stage="跨页分析", keywords=len(rows), pages=len(pages)))
     r["匹配复核记录"] = db.get("匹配复核记录")
     decisions = {x["复核ID"]: x for x in r["匹配复核记录"]}
@@ -194,6 +204,16 @@ def build(db, reparse=False, progress=lambda value: None):
     texts = {u: {k: norm(v) for k,v in page["区域"].items()
                  if k in ("Title","H1","Meta","正文","ALT") and v}
              for u,page in valid.items()}
+    # Index only standalone ASCII tokens. Other scripts still use full matching.
+    anchor = re.compile(r"[a-z0-9][a-z0-9_]*[a-z0-9]|[a-z0-9]")
+    wanted = {norm(x["关键词"]) for x in r["关键词分布"]
+              if x["状态"] in ("未覆盖","待人工确认") and anchor.fullmatch(norm(x["关键词"]))}
+    index = defaultdict(list)
+    if wanted:
+        for url, regions in texts.items():
+            tokens = set(re.findall(r"[a-z0-9_]+", " ".join(regions.values())))
+            for token in tokens & wanted:
+                index[token].append(url)
     for x in r["关键词分布"]:
         decision = decisions.get(x.get("复核ID"))
         if decision and x["状态"] == "待人工确认":
@@ -204,11 +224,13 @@ def build(db, reparse=False, progress=lambda value: None):
         if x["状态"] == "未覆盖":
             expression = re.compile(pattern(x["关键词"]))
             others = []
-            for url, regions in texts.items():
+            key = norm(x["关键词"])
+            for url in index[key] if key in wanted else texts:
+                regions = texts[url]
                 if url == x["URL"]:
                     continue
                 for region, text in regions.items():
-                    if norm(x["关键词"]) not in text and " " not in x["关键词"]:
+                    if key not in text and " " not in key:
                         continue
                     first = expression.search(text)
                     if first:
@@ -251,6 +273,8 @@ def build(db, reparse=False, progress=lambda value: None):
                     冲突=actual != x["意图"] if actual else None,
                 )
             )
+    texts.clear()
+    index.clear()
     for key in ["URL", "类别", "类型"]:
         for v, g in group(r["关键词分布"], key).items():
             r["覆盖率"].append(dict(维度=key, 分组=v, **coverage(g)))

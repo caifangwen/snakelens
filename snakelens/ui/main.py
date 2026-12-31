@@ -249,6 +249,7 @@ class Window(QMainWindow):
             (
                 "操作",
                 {
+                    "另存精简副本": self.archive_copy,
                     "定期复检": self.schedule,
                     "网站结构与主题导航": lambda: Graph(
                         self, self.data, self.url.text()
@@ -399,6 +400,14 @@ class Window(QMainWindow):
         split.setSizes([1090, 205])
         split.setStretchFactor(0, 1)
         split.setCollapsible(0, False)
+        from snakelens.core.resources import Meter
+        self.meter = Meter()
+        self.usage = QLabel()
+        self.usage.setToolTip("当前进程，不含浏览器子进程。抓取为本次运行 HTTP 读取量。")
+        self.statusBar().addPermanentWidget(self.usage)
+        self.monitor = QTimer(self)
+        self.monitor.timeout.connect(self.sample_usage)
+        self.monitor.start(2000)
         self.progress = QProgressBar()
         self.progress.setFixedSize(115, 5)
         self.progress.setTextVisible(False)
@@ -510,6 +519,23 @@ class Window(QMainWindow):
         self.progress.setRange(0, 0 if running else 1)
         if not running:
             self.progress.setValue(1)
+
+    def archive_copy(self):
+        keep, ok = QInputDialog.getInt(self, "精简副本", "每页保留最新版本数，原库不变", 3, 1, 10000)
+        if ok:
+            dest = QFileDialog.getSaveFileName(self, "保存为新文件", "", "SQLite (*.db)")[0]
+            if dest:
+                source = path(self.project.currentText())
+                self.start(lambda log, control: DB(source).archive(dest, keep))
+
+    def sample_usage(self):
+        if self.project.currentText():
+            self.usage.setText(self.meter.sample(path(self.project.currentText())))
+            rows = self.data.get("AI建议", [])
+            tokens = sum((x.get("输入Token") or 0)+(x.get("输出Token") or 0) for x in rows)
+            cost = sum(x.get("参考费用") or 0 for x in rows)
+            self.usage.setToolTip(f"最近抓取 {self.meter.speed:.2f} 页/秒。当前进程，不含浏览器子进程。抓取为本次 HTTP 读取量。"
+                                  f"项目 AI 建议 {len(rows)} 条，已知 Token {tokens}，已知参考费用 {cost:.5f}")
 
     def start(self, fn):
         if self.busy:
