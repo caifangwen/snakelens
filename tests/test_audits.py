@@ -44,6 +44,25 @@ class Audits(unittest.TestCase):
         self.assertIn("CPU",m.sample(self.db.path))
         self.assertGreater(m.speed,0)
 
+    def test_local_variants(self):
+        from snakelens.audit.scoring import match
+        config = dict(DEFAULT, 行业词典={"pump":["液泵"]})
+        for mode,key,text,expected in [
+            ("词形","dry battery","dry batteries",True),
+            ("词形","industrial boxes","industrial box",True),
+            ("词形","glass","glas",False),
+            ("短语","heavy-duty","heavy duty",True),
+            ("型号","AB-120","AB120A",False),
+            ("型号","AB-120","AB-120.5",False),
+            ("型号","AB120","AB-120",True),
+            ("乱序","metal pump","pump metal",True),
+            ("乱序","metal pump","pump for metal",False),
+            ("行业","pump","液泵",True),
+            ("精确","pump","液泵",False)]:
+            page = dict(区域={"正文":text},类型="产品",词数=2)
+            row = match(dict(关键词=key,模式=mode,目标区域="正文"),page,config)
+            self.assertEqual(row["状态"],"变体覆盖" if expected else "未覆盖",text)
+
     def test_compact_copy(self):
         for body in ("old", "中文" * 1000):
             self.db.save(a, body, "", {"URL":a})

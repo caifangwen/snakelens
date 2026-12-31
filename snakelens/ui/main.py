@@ -249,6 +249,7 @@ class Window(QMainWindow):
             (
                 "操作",
                 {
+                    "修订行业词典": self.dictionary,
                     "另存精简副本": self.archive_copy,
                     "定期复检": self.schedule,
                     "网站结构与主题导航": lambda: Graph(
@@ -519,6 +520,22 @@ class Window(QMainWindow):
         self.progress.setRange(0, 0 if running else 1)
         if not running:
             self.progress.setValue(1)
+
+    def dictionary(self):
+        selected = self.selected()
+        if len(selected) != 1 or not selected[0].get("关键词"):
+            return self.failed("请先选择一条关键词记录")
+        key = selected[0]["关键词"]
+        lexicon = dict(self.data["项目配置"][0]["行业词典"])
+        value,ok = QInputDialog.getText(self,"修订行业词典",key+" 的同义词，用 | 分隔。清空可删除。仅对行业和本地增强模式生效。",
+            text="|".join(lexicon.get(key,[])))
+        if ok:
+            aliases = list(dict.fromkeys(x.strip() for x in value.split("|") if x.strip()))
+            if aliases:
+                lexicon[key]=aliases
+            else:
+                lexicon.pop(key,None)
+            self.load("配置",dict(self.data["项目配置"][0],行业词典=lexicon))
 
     def archive_copy(self):
         keep, ok = QInputDialog.getInt(self, "精简副本", "每页保留最新版本数，原库不变", 3, 1, 10000)
@@ -1266,7 +1283,10 @@ class Window(QMainWindow):
             )
             if not ok:
                 return
-            if k in ("角色", "类别"):
+            if k == "模式":
+                value, ok = QInputDialog.getItem(self,"匹配方式","批量设置",
+                    "精确 词形 短语 行业 本地增强 型号 单位 乱序 正则 模糊 语义".split(),0,False)
+            elif k in ("角色", "类别"):
                 from snakelens.audit.scoring import TARGET
 
                 value, ok = QInputDialog.getItem(

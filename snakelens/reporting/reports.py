@@ -114,7 +114,7 @@ def build(db, reparse=False, progress=lambda value: None):
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-10", c.get("关键词类型"), c.get("纳入模板"),
+                            "extract-11", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,

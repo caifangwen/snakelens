@@ -187,10 +187,10 @@ def match(row, p, c):
     targets = [x.strip() for x in targets if x.strip() not in excluded]
     exact = re.compile(pattern(k))
     variants = [pattern(v) for v in row.get("变体", "").split("|") if v.strip()]
-    if row.get("模式") == "词形" and re.fullmatch("[a-zA-Z ]+", k):
-        variants.append(pattern(k.rstrip("s") if k.endswith("s") else k + "s"))
-    if row.get("模式") == "短语":
-        variants.append(pattern(k).replace(r"\s+", r"[\s\-_/]+"))
+    from snakelens.keywords.variants import expand
+    variants.extend(expand(k, row.get("模式"), c))
+    if row.get("模式") == "型号":
+        exact = re.compile(exact.pattern + r"(?![-.]\d)")
     if row.get("模式") == "单位":
         # Only convert a quantity following an explicit attribute.
         unit = re.fullmatch(r"(.+?)\s+(\d+(?:\.\d+)?)\s*(mm|cm|m|kg|g|kw|w)", norm(k))
@@ -227,7 +227,7 @@ def match(row, p, c):
     exact_regions = []
     variant_regions = []
     for region, text in a.items():
-        matches = hits(text)
+        matches = h if region == "正文" else hits(text) if text else []
         counts[region] = len(matches)
         if region in excluded or region == "隐藏":
             continue

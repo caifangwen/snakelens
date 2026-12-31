@@ -22,6 +22,11 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             if not 0 < c["主题阈值"] <= 1:
                 raise ValueError("主题阈值范围为 (0,1]")
             import math
+            for term, aliases in c["行业词典"].items():
+                if not term.strip() or not isinstance(aliases, list) or not all(
+                    isinstance(v,str) and v.strip() for v in aliases
+                ):
+                    raise ValueError("行业词典应为关键词到同义词数组的映射")
             for name, rule in c["关键词类型"].items():
                 if not name.strip() or not isinstance(rule, dict) or set(rule)-{"权重","目标区域","颜色"}:
                     raise ValueError("类型仅支持权重、目标区域和颜色")
