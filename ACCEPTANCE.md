@@ -3,7 +3,7 @@
 
 |章节|已接入的能力与入口|验证范围或缺口|
 |---|---|---|
-|01、02、39|设计.md、adv_extract.py、analysis.py、crawl.py、service.py|复用 Advertools 提取函数，抓取用独立实现，未完整移植 Scrapy|
+|01、02、39|DESIGN.md、adv_extract.py、analysis.py、crawl.py、service.py|复用 Advertools 提取函数，抓取用独立实现，未完整移植 Scrapy|
 |03、34|main.py、store.py、schema.sql，项目配置、备份、恢复、版本迁移|test_reports、test_continuation、verify_jobs，删除与迁移管理不完整|
 |04、05、07|analysis.py 路径及页面特征分类、人工覆盖、区域选择器、意图|test_app、test_reports、test_audits，隐含意图及复杂模板需人工校验|
 |06、35|crawl.py 静态、Edge、队列、站点地图、条件请求、并发和限速|test_app、test_continuation、verify_scale，未验证大型动态站长时间运行|

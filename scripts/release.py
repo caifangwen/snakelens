@@ -10,9 +10,9 @@ with tempfile.TemporaryDirectory(prefix="中文 GUI ") as home:
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", SEO_HOME=home),
         timeout=90,
     )
-for name, target in [("模板", "templates"), ("examples", "examples")]:
+for name in ("templates", "examples"):
     shutil.copytree(
-        name, dest / target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("~$*")
+        name, dest / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("~$*")
     )
 (dest / "bin").mkdir(exist_ok=True)
 (dest / "bin" / "snakelens.cmd").write_text('@echo off\n"%~dp0..\\snakelens-cli.exe" %*\n')

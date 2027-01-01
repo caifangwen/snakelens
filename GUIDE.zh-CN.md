@@ -159,7 +159,7 @@ python -m venv env
 ## 数据与开发
 已有安装自动沿用旧项目目录。新安装默认 %LOCALAPPDATA%\SnakeLens，每项目一个 .db，jobs.sqlite 保存后台任务。SEO_HOME 环境变量可改目录，所有入口需保持一致。请用菜单备份至新 .db，恢复时选可信副本和新项目名。数据库和报告含明文网页内容，不要公开上传。更新时只替换程序目录。
 
-源码使用 64 位 Python 3.13 和 Windows。全新环境在项目根目录运行 build.bat，创建 env、安装锁定依赖、运行测试、构建桌面、CLI 和 MCP 入口、执行 MCP 及 GUI 冒烟测试并打包。打包工具 -y 重建 dist 下的同名产物。CI 手动触发 .github/workflows/windows.yml。real.db 是自动化测试使用的公开网页快照，须随源码保留，运行版不导入示例。结构和依赖见设计.md、snakelens/schema.sql、requirements.lock、SnakeLens.spec。开发命令 env\Scripts\python main.py、env\Scripts\python -m unittest -v、env\Scripts\python -m tests.test_agent、env\Scripts\python -m tests.verify_jobs。
+源码使用 64 位 Python 3.13 和 Windows。全新环境在项目根目录运行 build.bat，创建 env、安装锁定依赖、运行测试、构建桌面、CLI 和 MCP 入口、执行 MCP 及 GUI 冒烟测试并打包。打包工具 -y 重建 dist 下的同名产物。CI 手动触发 .github/workflows/windows.yml。real.db 是自动化测试使用的公开网页快照，须随源码保留，运行版不导入示例。结构和依赖见DESIGN.md、snakelens/schema.sql、requirements.lock、SnakeLens.spec。开发命令 env\Scripts\python main.py、env\Scripts\python -m unittest -v、env\Scripts\python -m tests.test_agent、env\Scripts\python -m tests.verify_jobs。
 
 ## 独立网站与页面审计
 

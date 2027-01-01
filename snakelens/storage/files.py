@@ -240,13 +240,13 @@ def parse(rows, kind):
 
 
 if __name__ == "__main__":
-    Path("模板").mkdir(exist_ok=True)
-    for title, keys in {
-        "URL": "URL",
-        "关键词映射": "URL 关键词 类别 意图 权重 目标区域 变体 模式 审核 来源 备注",
-        "多列映射": "URL 核心 辅助 规格 问题",
-        "竞品": "URL 本站",
-        "GSC": "URL 关键词 点击 曝光 排名 日期 国家 设备",
-        "SERP": "关键词 URL 排名 国家 设备 日期 来源",
+    Path("templates").mkdir(exist_ok=True)
+    for filename, (title, keys) in {
+        "URL": ("URL", "URL"),
+        "keyword-mapping": ("关键词映射", "URL 关键词 类别 意图 权重 目标区域 变体 模式 审核 来源 备注"),
+        "multi-column-mapping": ("多列映射", "URL 核心 辅助 规格 问题"),
+        "competitors": ("竞品", "URL 本站"),
+        "GSC": ("GSC", "URL 关键词 点击 曝光 排名 日期 国家 设备"),
+        "SERP": ("SERP", "关键词 URL 排名 国家 设备 日期 来源"),
     }.items():
-        export("模板/" + title + ".xlsx", {title: [dict.fromkeys(keys.split(), "")]})
+        export(f"templates/{filename}.xlsx", {title: [dict.fromkeys(keys.split(), "")]})

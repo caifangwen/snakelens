@@ -86,13 +86,13 @@ write(
 for k, v in dict(
     classification=TYPES, areas=AREAS, weights=WEIGHTS, required=NEED, settings=DEFAULT
 ).items():
-    write("模板/" + k + ".json", json.dumps(v, ensure_ascii=False, indent=2))
-write("模板/prompt.txt", DEFAULT["提示"])
+    write("templates/" + k + ".json", json.dumps(v, ensure_ascii=False, indent=2))
+write("templates/prompt.txt", DEFAULT["提示"])
 # Keep the legacy workbook intact if a user has it open.
 import tempfile
 with tempfile.TemporaryDirectory() as folder:
     sample=DB("real.db")
     copy=Path(folder)/"sample.db"
     sample.backup(copy)
-    if not Path("模板/~$综合审计实测.xlsx").exists():
-        export("模板/综合审计实测.xlsx", build(DB(copy),True))
+    if not Path("templates/~$sample-audit.xlsx").exists():
+        export("templates/sample-audit.xlsx", build(DB(copy),True))
