@@ -1,5 +1,6 @@
 """Layered navigation for the internal link audit."""
 from collections import Counter
+from snakelens.keywords.series_review import review
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QSignalBlocker
 from PySide6.QtGui import QColor, QPen, QFont, QFontMetrics, QPainter, QPainterPath, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
@@ -97,14 +98,19 @@ class Node(QGraphicsItem):
         n = tree.nodes[u]
         flags = tree.flags[u]
         color = g.danger if u in tree.broken or n.get("样本孤页") else g.warning if flags else g.accent
-        p.fillRect(0,0,4,H,color)
+        kind = n.get("类型") or "其他"
+        tint = g.palette_by_kind.get(kind,g.muted)
+        wash = QColor(tint)
+        wash.setAlpha(24)
+        p.fillRect(1,1,W-2,H-2,wash)
+        p.fillRect(0,0,4,H,tint)
         count = len(tree.children.get(u,()))
         title = (tree.titles.get(u) or label(u)).strip()
         f = font(13,True)
         p.setFont(f)
         p.drawText(12,21,QFontMetrics(f).elidedText(title,Qt.ElideRight,W-(50 if count else 22)))
         p.setFont(font(11))
-        p.setPen(color)
+        p.setPen(color if flags else tint)
         state = flags[0] if flags else n.get("类型") or "页面"
         p.drawText(12,42,QFontMetrics(p.font()).elidedText(state,Qt.ElideRight,76))
         p.setPen(g.muted)
@@ -138,6 +144,21 @@ class Graph(QDialog):
                   if dark else "#f4f7fa #ffffff #e7f1fb #1b3348 #54687a #bfcdd8 #087e81 #a75b09 #bb343d #d3dfe7")
         (self.paper,self.surface,self.selected,self.ink,self.muted,self.line,
          self.accent,self.warning,self.danger,self.dots) = map(QColor,colors.split())
+        self.review_url = None
+        self.palette_by_kind = {}
+        self.legend = QHBoxLayout()
+        for title, kinds, light, night in [
+            ("首页", ["首页"], "#7150ac", "#c5a7ff"),
+            ("分类", ["产品分类","产品列表"], "#205eaa", "#82baff"),
+            ("详情", ["产品"], "#087561", "#68dbba"),
+            ("博客", ["博客","博客列表","博客分类"], "#985118", "#ffb47e"),
+            ("其他", [], self.muted.name(), self.muted.name()),
+        ]:
+            tint = QColor(night if dark else light)
+            self.palette_by_kind.update(dict.fromkeys(kinds,tint))
+            key = plain(title)
+            key.setStyleSheet(f"border-left:4px solid {tint.name()};padding-left:4px")
+            self.legend.addWidget(key)
         self.setStyleSheet(f"""
             QDialog {{background:{self.surface.name()}}}
             QPushButton,QLineEdit,QComboBox {{min-height:23px; padding:0 6px; border-radius:2px;}}
@@ -180,7 +201,8 @@ class Graph(QDialog):
             tools.addWidget(b)
         self.stats = plain()
         self.stats.setStyleSheet(f"color:{self.muted.name()};padding:2px")
-        layout.addWidget(self.stats)
+        self.legend.insertWidget(0,self.stats,1)
+        layout.addLayout(self.legend)
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         layout.addWidget(split,1)
@@ -348,6 +370,7 @@ class Graph(QDialog):
 
     def issues(self):
         self.tabs.setCurrentIndex(list(COLUMNS).index("内链问题"))
+        self.tip.setText(self.hint)
         self.filter.clear()
         self.local_only.setChecked(True)
         self.reload()
@@ -401,7 +424,7 @@ class Graph(QDialog):
         with QSignalBlocker(self.search):
             self.search.setCurrentIndex(self.search.findText(u))
         self.describe()
-        if self.tabs.currentIndex()<=1 or self.local_only.isChecked() or self.tabs.tabText(self.tabs.currentIndex())=="页面层级":
+        if self.tabs.currentIndex()<=1 or self.local_only.isChecked() or self.tabs.tabText(self.tabs.currentIndex()) in ("页面层级","系列用词","系列内链"):
             self.reload()
 
     def describe(self):
@@ -513,6 +536,7 @@ class Graph(QDialog):
         self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-20,-12,20,16))
 
     def change_tab(self):
+        self.tip.setText(self.hint)
         self.filter.clear()
         with QSignalBlocker(self.local_only):
             self.local_only.setChecked(False)
@@ -530,7 +554,15 @@ class Graph(QDialog):
         self.local_only.setVisible(name in ("内链建议","内链问题"))
         self.region.setVisible(local)
         self.check.setVisible(local)
-        if name=="本页入链":
+        if name in ("系列用词","系列内链"):
+            if self.review_url != self.current:
+                self.review_rows = review(self.report,self.current)
+                self.review_url = self.current
+            rows = self.review_rows[int(name=="系列内链")]
+            self.tip.setText(("广泛使用指至少 2 页且覆盖系列半数。仅检查 H1、材料、规格、属性、短描述和特点。分类主攻还需命中分类标题或 H1。" if name=="系列用词"
+                              else "仅列尚未建立的方向。共词来自产品候选区域，添加前请确认上下文。")
+                             if rows else "请选择产品分类或详情页。当前样本没有足够的共词证据或没有待补链接。")
+        elif name=="本页入链":
             rows = tree.incoming.get(self.current,[])
         elif name=="本页出链":
             rows = tree.outgoing.get(self.current,[])
@@ -569,7 +601,7 @@ class Graph(QDialog):
         if head.sortIndicatorSection()>=0:
             self.model.sort(head.sortIndicatorSection(),head.sortIndicatorOrder())
         self.count.setText(f"{len(rows):,} / {total:,} 条")
-        widths = {"URL":270,"目标":285,"区域":75,"锚文本":175,"问题":235,"检查":160,
+        widths = {"关键词":185,"相关表达":210,"分工":165,"当前页":126,"系列":230,"关联页面":310,"URL":270,"目标":285,"区域":75,"锚文本":175,"问题":235,"检查":160,
                   "当前上级":245,"结构提示":195,"原始段落":310,"依据":240,"建议主页面":245}
         for i,key in enumerate(self.model.keys):
             self.table.setColumnWidth(i,widths.get(key,95))

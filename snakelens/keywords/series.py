@@ -79,7 +79,7 @@ def directory(url):
     return parts._replace(path=parent+"/",query="",fragment="").geturl()
 
 
-def from_report(report, selected):
+def from_report(report, selected, *, include_planned=False):
     pages = {p["URL"]:p for p in report["页面清单"] if not p.get("错误")}
     rivals = {x["URL"] for x in report.get("竞品",[])}
     selected = [u for u in selected if u in pages and u not in rivals]
@@ -111,7 +111,7 @@ def from_report(report, selected):
     for row in report.get("内容区域",[]):
         if row["URL"] in scope and row["区域"] in ZONES:
             areas[row["URL"]][row["区域"]] = row["内容"]
-    planned = {(r["URL"],norm(r["关键词"].strip())) for r in report["关键词映射"]}
+    planned = {(r["URL"],norm(r["关键词"].strip())) for r in report.get("关键词映射",[]) if not include_planned}
     return suggest(groups,{u:list(phrases(a)) for u,a in areas.items()},focus,planned)
 
 
