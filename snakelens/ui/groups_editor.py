@@ -92,6 +92,10 @@ class GroupEditor(QDialog):
         self.pull = QPushButton("从范围内的规划提取辅助词")
         self.pull.clicked.connect(self.pull_terms)
         form.addRow(self.pull)
+        self.series_data = data
+        self.series_button = QPushButton("从产品页推荐系列词")
+        self.series_button.clicked.connect(self.recommend)
+        form.addRow(self.series_button)
         right = QVBoxLayout()
         columns.addLayout(right, 6)
         self.info = QLabel()
@@ -134,6 +138,82 @@ class GroupEditor(QDialog):
             self.load(0)
         else:
             self.new()
+
+    def recommend(self):
+        from snakelens.keywords.series import from_report
+        candidates = from_report(self.series_data,self.selected)
+        if not candidates:
+            QMessageBox.information(self,"系列词建议",
+                "请选一个已抓取的产品分类页或详情页，或多选同语言的系列产品。至少两页有共用词时才会推荐。")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("系列词建议")
+        dialog.resize(720,480)
+        layout = QVBoxLayout(dialog)
+        group = combo(list(dict.fromkeys(x["系列"] for x in candidates)))
+        layout.addWidget(group)
+        layout.addWidget(QLabel("勾选适用的词。只观察分布，不计缺词或规划冲突。选择一行可查看关联页面。"))
+        table = QTableWidget(0,3)
+        table.setHorizontalHeaderLabels(["系列词","出现页 / 系列页","当前页命中区域"])
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setColumnWidth(0,280)
+        table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(table,3)
+        urls = QPlainTextEdit()
+        urls.setReadOnly(True)
+        layout.addWidget(urls,1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("加入新观察组")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        rows = []
+
+        def populate():
+            table.setRowCount(0)
+            rows[:] = [x for x in candidates if x["系列"]==group.currentText()]
+            table.setRowCount(len(rows))
+            for i,x in enumerate(rows):
+                word = QTableWidgetItem(x["关键词"])
+                word.setCheckState(Qt.Unchecked)
+                table.setItem(i,0,word)
+                table.setItem(i,1,QTableWidgetItem(f'{x["出现页"]} / {x["系列页"]}'))
+                table.setItem(i,2,QTableWidgetItem(x["当前页"]))
+            table.setCurrentCell(0,0)
+
+        def show_urls(i,*args):
+            if 0 <= i < len(rows):
+                urls.setPlainText("\n".join(rows[i]["关联页面"]))
+
+        table.currentCellChanged.connect(show_urls)
+        group.currentIndexChanged.connect(populate)
+        populate()
+        if dialog.exec():
+            words = [x["关键词"] for i,x in enumerate(rows) if table.item(i,0).checkState()==Qt.Checked]
+            if words:
+                self.add_series(rows[0]["适用页面"],words)
+
+    def add_series(self, urls, words):
+        if self.index < 0:
+            self.new()
+        if self.words.toPlainText().strip() or self.rules[self.index]["词条"]:
+            if not self.commit():
+                return
+            self.rules.append({})
+        i = len(self.rules)-1 if not self.rules[-1] else self.index
+        name = "系列观察"
+        names = {r.get("名称") for r in self.rules}
+        n = 1
+        while name in names:
+            n += 1
+            name = f"系列观察 {n}"
+        text = "\n".join(words)
+        self.rules[i] = dict(名称=name, 启用=True, 页面类型="产品", 路径="", 选中网址=urls,
+                             默认词类="次要", 角色="辅助", 策略="只看分布", 权重=None,
+                             目标区域="H1,短描述,长描述,规格,特点,材料,属性,正文",
+                             词条=terms(text,"次要"), 输入=text)
+        self.load(i)
 
     def pull_terms(self):
         try:
