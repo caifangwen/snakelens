@@ -210,6 +210,8 @@ def _build(db, reparse, progress, query):
                             db.cache_write(writes)
                             writes.clear()
                 precomputed.update((id(kw), value) for kw, value in zip(plan, results))
+            if p.get("待复核区域"):
+                p["待复核模块"] = sorted(set(p.get("待复核模块", [])) | set(p["待复核区域"]))
             valid[u] = p
             a = p["区域"]
             for z, t in a.items():

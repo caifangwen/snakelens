@@ -459,6 +459,7 @@ def extract(url, html, c, manual):
     return dict(
         类型=kind,
         产品链接=product_links,
+        结构=main.name + "." + ".".join(x for x in main.get("class", []) if not re.search(r"\d", x)),
         段落=blocks if "正文" not in custom else [],
         依据=why,
         置信度=confidence,

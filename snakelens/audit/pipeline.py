@@ -15,6 +15,8 @@ from snakelens.storage.store import compact, dump
 
 
 async def process(client, db, c, width, log, control, progress, seeds):
+    from snakelens.audit.quality import Profiles
+    profiles = Profiles()
     loop = asyncio.get_running_loop()
     db.prepare_queue()
     counts = dict(db.sql("select state,count(*) from queue group by state"))
@@ -73,18 +75,21 @@ async def process(client, db, c, width, log, control, progress, seeds):
                 initial, mode, selector, render, strategy = await stage(
                     "解析", parsers, prepare, final, raw, c, manual)
                 data["抓取策略"] = strategy
-                if render:
+                rule = c.get("类型抓取", {}).get(initial["类型"], {})
+                sample = bulk and mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"])
+                if profiles.decide(data, initial, sample, render):
                     try:
                         dom = await stage("渲染", browsers, client.render, final, raw, selector)
                     except Exception as exc:
-                        if mode != "自动" or type(exc).__name__ != "TimeoutError" or not usable_static(initial):
+                        if mode != "自动" or (render and (type(exc).__name__ != "TimeoutError" or not usable_static(initial))):
                             raise
                         data["静态回退"] = str(exc)[:180]
-                        data["抓取策略"] += " · 动态超时，使用静态内容"
+                        data["抓取策略"] += " · 动态失败，使用静态内容"
                     if dom:
                         save()
             data["渲染"] = bool(dom)
             data.update(await stage("解析", parsers, extract, final, dom, c, manual) if dom else initial)
+            profiles.finish(data)
             data["提取签名"] = key
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
             if data.get("前次哈希"):
@@ -100,6 +105,7 @@ async def process(client, db, c, width, log, control, progress, seeds):
             from concurrent.futures import BrokenExecutor
             if isinstance(exc, (sqlite3.Error, BrokenExecutor)):
                 raise
+            data["采集质量"] = "失败"
             data["错误"] = str(exc)[:400]
             children = []
         data["采集毫秒"] = round((time.monotonic()-start)*1000)
