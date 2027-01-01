@@ -56,7 +56,15 @@ def setup(win, box, split):
     win.tabs.setExpanding(False)
     win.tabs.setUsesScrollButtons(True)
     win.tabs.setDrawBase(False)
-    box.addWidget(win.tabs)
+    strip = QHBoxLayout()
+    strip.setSpacing(2)
+    strip.addWidget(win.tabs,1)
+    win.link_button = QPushButton("内链结构")
+    win.link_button.setToolTip("查看从首页出发的路径、内链明细和修改建议")
+    win.link_button.setProperty("filterTool",True)
+    win.link_button.clicked.connect(win.link_workspace)
+    strip.addWidget(win.link_button)
+    box.addLayout(strip)
     win.tabs.currentChanged.connect(
         lambda i: choose(win, win.tabs.tabData(i)) if i >= 0 else None
     )
@@ -155,7 +163,7 @@ def sync(win, name):
                 while win.tabs.count():
                     win.tabs.removeTab(0)
                 for title in names:
-                    idx = win.tabs.addTab({"页面布局":"页面审计","关键词分布":"关键词布局","技术问题":"技术 SEO","链接":"内链"}.get(title,title))
+                    idx = win.tabs.addTab({"页面布局":"页面审计","关键词分布":"关键词布局","技术问题":"技术 SEO","链接":"链接明细"}.get(title,title))
                     win.tabs.setTabData(idx, title)
             win.tabs.setCurrentIndex(names.index(name))
 
