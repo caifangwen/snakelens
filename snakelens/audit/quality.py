@@ -5,7 +5,8 @@ from urllib.parse import urlsplit
 
 def evidence(page):
     areas = page["区域"]
-    return dict(正文长度=len(areas.get("正文", "")), 链接数=len(page["链接"]),
+    lengths = {k:len(areas.get(k) or "") for k in ("正文","短描述","长描述","规格","卡片","导言")}
+    return dict(清理前长度=page.get("清理前长度", {}), 提取长度=lengths, 正文长度=len(areas.get("正文", "")), 链接数=len(page["链接"]),
                 区域=sorted(k for k,v in areas.items() if v and k not in ("Title","H1","Meta")))
 
 
@@ -59,6 +60,35 @@ class Profiles:
             if group["samples"] <= 3:
                 zones = set(after["区域"]) & {"短描述","长描述","规格","卡片","导言","正文"}
                 group["zones"] = zones if group["zones"] is None else group["zones"] & zones
-        missing = sorted(set(data["异常缺区"])-set(after["区域"]))
+        data["最终提取长度"] = after["提取长度"]
+        issues = []
+        missing = set(data["异常缺区"])-set(after["区域"])
+        important = {"产品": ("短描述", "长描述", "规格"),
+                     "产品列表": ("卡片",), "产品分类": ("卡片",),
+                     "博客": ("导言",)}.get(data["类型"], ())
+        for zone in ("正文", *important):
+            length = after["提取长度"][zone]
+            source = after["清理前长度"].get(zone, 0)
+            if zone in before["清理前长度"] and zone in after["清理前长度"]:
+                prior = before["清理前长度"][zone]
+                rendered = source
+            else:
+                prior = before["提取长度"][zone]
+                rendered = length
+            # Short copy may legitimately vary. Flag only total loss or
+            # substantial truncation. Retain both originals for inspection.
+            for step, original, final in (
+                ("渲染", prior, rendered),
+                ("提取", source, length),
+            ):
+                if step == "渲染" and not data["渲染"]:
+                    continue
+                if (original >= 20 and not final) or (original >= 300 and final < original*.4):
+                    missing.add(zone)
+                    issues.append(dict(阶段=step, 区域=zone, 原长度=original, 现长度=final))
+        if data.get("正文加载中"):
+            missing.add("正文")
+        data["内容差异"] = issues
+        missing = sorted(missing)
         data["待复核区域"] = missing
-        data["采集质量"] = "待复核" if missing or data.get("静态回退") or not after["正文长度"] else "已采集"
+        data["采集质量"] = "待复核" if missing or data.get("正文加载中") or data.get("静态回退") or not after["正文长度"] else "已采集"
