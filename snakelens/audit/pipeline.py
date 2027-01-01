@@ -1,0 +1,145 @@
+"""Bounded crawl stages. Only the coordinator writes project state."""
+import asyncio
+import hashlib
+import json
+import multiprocessing
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from collections import Counter
+
+from snakelens.audit.crawl import download, prepare, usable_static, extraction_key
+from snakelens.audit.analysis import extract
+from snakelens.audit.discovery import discover, eligible
+from snakelens.core.resources import completed as count_page
+from snakelens.storage.store import compact, dump
+
+
+async def process(client, db, c, width, log, control, progress, seeds):
+    loop = asyncio.get_running_loop()
+    db.prepare_queue()
+    counts = dict(db.sql("select state,count(*) from queue group by state"))
+    waiting = counts.get("等待", 0)
+    errors = counts.get("失败", 0)
+    limit = c["上限"]
+    completed = 0
+    active, phases = {}, {}
+    manual_pages = db.get("人工", {})
+    previous_event = None
+    stopping = False
+
+    def notify():
+        nonlocal previous_event
+        value = dict(stage="抓取", processed=completed, pending=min(waiting, limit-completed),
+                     errors=errors, active=dict(Counter(phases.values())))
+        if progress and value != previous_event:
+            progress(value)
+            previous_event = value
+
+    async def page(url, depth):
+        start = time.monotonic()
+        manual = manual_pages.get(url, {})
+        key = extraction_key(c, manual)
+        signature = hashlib.sha256(dump([c, key]).encode()).hexdigest()
+        saved = db.sql("select raw,dom,data from crawl_stage where url=? and signature=?", url, signature)
+        raw = dom = ""
+        data = dict(URL=url)
+        children = []
+
+        def save():
+            db.sql("replace into crawl_stage values(?,?,?,?,?)", url, signature,
+                   compact(raw), compact(dom), dump(data))
+
+        async def stage(name, pool, func, *args):
+            phases[url] = name
+            then = time.monotonic()
+            try:
+                return await loop.run_in_executor(pool, func, *args)
+            finally:
+                field = name + "毫秒"
+                data[field] = data.get(field, 0) + round((time.monotonic()-then)*1000)
+
+        try:
+            if saved:
+                raw, dom, info = saved[0]
+                data = json.loads(info)
+                data["恢复阶段"] = "渲染后" if dom else "下载后"
+            else:
+                raw, old = await stage("下载", http, download, client, db, c, url, data)
+                if old:
+                    data["前次哈希"] = old.get("哈希")
+                save()
+            final = data["最终地址"]
+            if not dom:
+                initial, mode, selector, render, strategy = await stage(
+                    "解析", parsers, prepare, final, raw, c, manual)
+                data["抓取策略"] = strategy
+                if render:
+                    try:
+                        dom = await stage("渲染", browsers, client.render, final, raw, selector)
+                    except Exception as exc:
+                        if mode != "自动" or type(exc).__name__ != "TimeoutError" or not usable_static(initial):
+                            raise
+                        data["静态回退"] = str(exc)[:180]
+                        data["抓取策略"] += " · 动态超时，使用静态内容"
+                    if dom:
+                        save()
+            data["渲染"] = bool(dom)
+            data.update(await stage("解析", parsers, extract, final, dom, c, manual) if dom else initial)
+            data["提取签名"] = key
+            data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
+            if data.get("前次哈希"):
+                data["内容变化"] = data["哈希"] != data["前次哈希"]
+            if depth < c.get("类型抓取", {}).get(data["类型"], {}).get("深度", c["深度"]):
+                targets = dict.fromkeys(link["目标"] for link in data["链接"] if link["内部"])
+                children = [(x, depth+1) for x in targets if eligible(x, c)]
+            if seeds and url == seeds[0]:
+                maps = await stage("发现", http, discover, client, final, seeds, control, log)
+                children[:0] = maps
+        except Exception as exc:
+            import sqlite3
+            from concurrent.futures import BrokenExecutor
+            if isinstance(exc, (sqlite3.Error, BrokenExecutor)):
+                raise
+            data["错误"] = str(exc)[:400]
+            children = []
+        data["采集毫秒"] = round((time.monotonic()-start)*1000)
+        return url, raw, dom, data, children
+
+    # Spawn only for bulk jobs, avoiding process startup on single-page audits.
+    import __main__
+    bulk = min(waiting, limit) >= 8 or (limit >= 8 and c["深度"] > 0)
+    if bulk and not getattr(__main__, "__file__", "<").startswith("<"):
+        pool = ProcessPoolExecutor(2, mp_context=multiprocessing.get_context("spawn"))
+    else:
+        pool = ThreadPoolExecutor(2)
+    with pool as parsers, ThreadPoolExecutor(width) as http, ThreadPoolExecutor(min(2,width)) as browsers:
+        while completed < limit:
+            stopping = stopping or not control()
+            capacity = min(width+4, limit-completed)
+            if len(active) < capacity and not stopping:
+                rows = db.sql("select url,depth from queue where state='等待' order by rowid limit ?",capacity)
+                for url, depth in rows:
+                    if url in phases:
+                        continue
+                    phases[url] = "准备"
+                    log(f"开始 {url}")
+                    active[asyncio.create_task(page(url, depth))] = url
+            notify()
+            if not active:
+                break
+            done, _ = await asyncio.wait(active, timeout=.3, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                continue
+            batch = [task.result() for task in done]
+            waiting += db.commit_batch(batch) - len(batch)
+            for task in done:
+                url = active.pop(task)
+                phases.pop(url)
+                data = task.result()[3]
+                if "错误" in data:
+                    errors += 1
+                    log(data["错误"])
+                count_page()
+                completed += 1
+                log(f"完成 {completed} · {url}" if "错误" not in data else f"失败 · {url}")
+            notify()

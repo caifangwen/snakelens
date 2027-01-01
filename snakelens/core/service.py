@@ -235,6 +235,7 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
                     c,
                     允许本机=False,
                     增量=q.incremental,
+                    发现站点地图=cmd == "crawl website",
                     深度=q.depth or (2 if action == "website" else 0),
                     上限=q.max_pages,
                     并发=q.concurrency,

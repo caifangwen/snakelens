@@ -119,7 +119,7 @@ def _build(db, reparse, progress, query):
                    and "Timeout" in p.get("错误", "") and p.get("版本"))
         if timeout or (p.get("静态回退") and reparse):
             from snakelens.audit.crawl import usable_static
-            signature = hashlib.sha256(dump(["fallback-3",p["版本"],p["最终地址"],
+            signature = hashlib.sha256(dump(["fallback-4",p["版本"],p["最终地址"],
                                              settings, manual.get(u)]).encode()).hexdigest()
             if reparse and cached.get(u) == signature:
                 recovered = json.loads(query("select payload from analysis_cache where url=?",u)[0][0],
@@ -171,7 +171,7 @@ def _build(db, reparse, progress, query):
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-16", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
+                            "extract-17", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,

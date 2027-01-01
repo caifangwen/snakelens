@@ -141,7 +141,7 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             urls,mode=arg
             if mode!="本地快照":
                 if not urls:raise ValueError("无可审计 URL")
-                cfg=dict(c,增量=mode=="增量抓取")
+                cfg=dict(c,增量=mode=="增量抓取",发现站点地图=mode=="全站审计")
                 if mode=="全站审计":cfg["深度"]=max(1,c["深度"])
                 else:cfg.update(上限=len(urls),深度=0,类型抓取={k:dict(v,深度=0) for k,v in c["类型抓取"].items()})
                 run(db,urls,cfg,log,control,progress=lambda v:log("@step "+json.dumps(v)))

@@ -424,7 +424,27 @@ def extract(url, html, c, manual):
                     a[field] = match.group(1).strip()
     if not a.get("导言") and "导言" not in custom:
         a["导言"] = txt(main.find("p"))
+        if kind == "博客" and len(a["导言"]) < 20:
+            # Some themes put a section label before the article heading.
+            first_heading = next((i for i, b in enumerate(blocks)
+                                  if b["元素"] in ("h1", "h2")), None)
+            if first_heading is not None and first_heading <= 2:
+                a["导言"] = next((b["原文"] for b in blocks[first_heading + 1:first_heading + 4]
+                                 if b["元素"] == "p" and len(b["原文"]) >= 60), a["导言"])
     if kind == "产品":
+        # Some product themes use a labelled list instead of a specification
+        # table. Keep the actual values, never infer dimensions from packaging.
+        if not a.get("规格") and "规格" not in custom:
+            for listing in main.select(".post_content > ul,.product-summary ul,.summary ul,.woocommerce-product-details__short-description ul"):
+                if listing.find_parent(["form", "nav", "aside"]):
+                    continue
+                lines = [txt(li) for li in listing.find_all("li", recursive=False)]
+                specs = [line for line in lines if re.match(
+                    r"^(?:dimensions?|sizes?|materials?|model|type|access|capacity|weight|color|finish|application|尺寸|材质|型号|类型|容量|重量|颜色|用途)\s*[:：]\s*\S",
+                    line, re.I)]
+                if len(specs) >= 2:
+                    a["规格"] = "\n".join(specs)
+                    break
         dimensions = re.findall(r"(?i)\b\d+(?:\.\d+)?\s*(?:x|×)\s*\d+(?:\.\d+)?\s*(?:ft|feet|mm|cm|m)\b",a["正文"])
         if not a.get("规格") and dimensions and "规格" not in custom:
             a["规格"]=", ".join(dict.fromkeys(dimensions))

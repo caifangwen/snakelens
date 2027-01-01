@@ -106,24 +106,35 @@ class DB:
         # Older v2 projects only need this index when crawling or resuming.
         self.sql("CREATE INDEX IF NOT EXISTS idx_queue_state ON queue(state)")
 
+        self.sql("CREATE TABLE IF NOT EXISTS crawl_stage(url TEXT PRIMARY KEY, signature TEXT, raw BLOB, dom BLOB, data TEXT)")
+
     def reset_queue(self, seeds):
+        self.prepare_queue()
         with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+            c.execute("delete from crawl_stage")
             c.execute("delete from queue")
             c.executemany(
                 "insert into queue values(?,0,'等待','')", ((x,) for x in seeds)
             )
 
     def commit_page(self, url, raw, dom, data, children):
+        self.prepare_queue()
+        return self.commit_batch([(url, raw, dom, data, children)])
+
+    def commit_batch(self, items):
+        added = 0
         with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
-            c.execute(
-                "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
-                (url, now(), compact(raw), compact(dom), dump(data)),
-            )
-            added = c.executemany("insert or ignore into queue values(?,?,'等待','')", children).rowcount
-            c.execute(
-                "update queue set state=?,error=? where url=?",
-                ("失败" if "错误" in data else "完成", data.get("错误", ""), url),
-            )
+            for url, raw, dom, data, children in items:
+                c.execute("delete from crawl_stage where url=?", (url,))
+                c.execute(
+                    "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
+                    (url, now(), compact(raw), compact(dom), dump(data)),
+                )
+                added += c.executemany("insert or ignore into queue values(?,?,'等待','')", children).rowcount
+                c.execute(
+                    "update queue set state=?,error=? where url=?",
+                    ("失败" if "错误" in data else "完成", data.get("错误", ""), url),
+                )
 
         return added
 
