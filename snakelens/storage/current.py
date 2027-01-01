@@ -53,6 +53,14 @@ def project(conn, url, version, page):
         if page.get("类型") in ("产品分类","产品列表"):
             edges.update((url,u,"系列") for u in page.get("产品链接", []) if u)
         conn.executemany("insert or ignore into page_edges values(?,?,?)", edges)
+    from snakelens.keywords.series import ZONES, phrases
+    if not record or set(changes).intersection((*ZONES,"类型","错误")):
+        conn.execute("delete from page_terms where url=?", (url,))
+        if page.get("类型")=="产品" and not page.get("错误"):
+            conn.executemany("insert into page_terms values(?,?,?)",
+                             ((url,term,zone) for term,zone in phrases(areas)))
+    conn.execute("update settings set value=? where key='series_v2' and cast(value as integer)=?",
+                 (str(version),version-1))
     return changes
 
 
@@ -61,6 +69,20 @@ def sync(db):
     with db.connection() as conn, conn:
         conn.execute("begin immediate")
         ensure(conn)
+        newest = conn.execute("select coalesce(max(id),0) from snapshots").fetchone()[0]
+        mark = conn.execute("select value from settings where key='series_v2'").fetchone()
+        if mark and int(mark[0])==newest and (not newest or conn.execute(
+                "select 1 from page_current limit 1").fetchone()):
+            return
+        if not mark:
+            conn.execute("delete from page_terms")
+            from snakelens.keywords.series import phrases
+            for url, data in conn.execute("""select p.url,s.data from page_current p
+                    join snapshots s on s.id=p.version where p.kind='产品'"""):
+                page = json.loads(data)
+                if not page.get("错误"):
+                    conn.executemany("insert or ignore into page_terms values(?,?,?)",
+                        ((url,t,z) for t,z in phrases(page.get("区域",{}))))
         conn.execute("delete from page_current where not exists (select 1 from snapshots s where s.url=page_current.url)")
         for table, key in (("page_edges","src"),("page_terms","url")):
             conn.execute(f"delete from {table} where {key} not in (select url from page_current)")
@@ -69,6 +91,7 @@ def sync(db):
             (select url,max(id) id from snapshots group by url) latest on latest.id=s.id
             left join page_current p on p.url=s.url where p.version is not s.id"""):
             project(conn,url,version,json.loads(data))
+        conn.execute("replace into settings values('series_v2',?)",(str(newest),))
 
 
 def details(db,url):
