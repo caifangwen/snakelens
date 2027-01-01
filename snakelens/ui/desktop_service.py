@@ -141,13 +141,13 @@ def desktop(project, op="", arg=None, log=lambda s: None, control=lambda: True):
             urls,mode=arg
             if mode!="本地快照":
                 if not urls:raise ValueError("无可审计 URL")
-                cfg=dict(c,增量=mode=="增量抓取")
+                cfg=dict(c,增量=mode=="增量抓取",发现站点地图=mode=="全站审计")
                 if mode=="全站审计":cfg["深度"]=max(1,c["深度"])
                 else:cfg.update(上限=len(urls),深度=0,类型抓取={k:dict(v,深度=0) for k,v in c["类型抓取"].items()})
-                run(db,urls,cfg,log,control,progress=lambda v:log("@step "+json.dumps(v)))
+                run(db,urls,cfg,log,control,single=mode=="选中 URL" and len(urls)==1,progress=lambda v:log("@step "+json.dumps(v)))
         elif op in ("抓取", "续抓", "站点地图", "列表"):
             urls = [x["URL"] for x in read(arg)] if op == "列表" else arg
-            run(db, urls, c, log, control, op == "站点地图")
+            run(db, urls, c, log, control, op == "站点地图", single=op=="抓取" and len(urls)==1 and not c["深度"])
         import time
         last_update = 0
         def update(value):

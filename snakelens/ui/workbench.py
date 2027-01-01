@@ -56,7 +56,15 @@ def setup(win, box, split):
     win.tabs.setExpanding(False)
     win.tabs.setUsesScrollButtons(True)
     win.tabs.setDrawBase(False)
-    box.addWidget(win.tabs)
+    strip = QHBoxLayout()
+    strip.setSpacing(2)
+    strip.addWidget(win.tabs,1)
+    win.link_button = QPushButton("内链结构")
+    win.link_button.setToolTip("查看从首页出发的路径、内链明细和修改建议")
+    win.link_button.setProperty("filterTool",True)
+    win.link_button.clicked.connect(win.link_workspace)
+    strip.addWidget(win.link_button)
+    box.addLayout(strip)
     win.tabs.currentChanged.connect(
         lambda i: choose(win, win.tabs.tabData(i)) if i >= 0 else None
     )
@@ -155,7 +163,7 @@ def sync(win, name):
                 while win.tabs.count():
                     win.tabs.removeTab(0)
                 for title in names:
-                    idx = win.tabs.addTab({"页面布局":"页面审计","关键词分布":"关键词布局","技术问题":"技术 SEO","链接":"内链"}.get(title,title))
+                    idx = win.tabs.addTab({"页面布局":"页面审计","关键词分布":"关键词布局","技术问题":"技术 SEO","链接":"链接明细"}.get(title,title))
                     win.tabs.setTabData(idx, title)
             win.tabs.setCurrentIndex(names.index(name))
 
@@ -245,15 +253,20 @@ def paint(win):
     )
     win.setStyleSheet(f"""
     QWidget{{font:12px "Microsoft YaHei UI";background:{bg};color:{fg}}}
+    QToolButton#projectStats{{background:transparent;border:0;padding:0 14px 0 5px;font-size:11px;color:{fg}}}
+    QToolButton#projectStats:hover,QToolButton#projectStats:focus{{background:{sel};color:{accent}}}
     QMenuBar,QMenu,QStatusBar{{background:{panel}}}
     QMenuBar::item{{padding:4px 9px}} QMenu::item{{padding:5px 20px}}
     QMenuBar::item:selected,QMenu::item:selected{{background:{'#452F38' if win.dark else '#FCE8EC'};color:{accent}}}
+    QPushButton[filterTool="true"]{{border:1px solid {border};border-radius:1px;background:{panel};padding:3px 8px}}
+    QPushButton[filterTool="true"]:hover,QPushButton[filterTool="true"]:focus{{background:{head};border-color:{accent}}}
     #crawlBar{{background:#242932;border-top:2px solid #C51F3A}}
     #crawlBar QLabel{{background:transparent;color:white;font-weight:700;font-size:13px}}
-    #crawlBar QPushButton{{background:#383d46;border:1px solid #525761;color:#fff;padding:4px 11px;border-radius:3px}}
+    #crawlBar QPushButton{{background:#383d46;border:1px solid #525761;color:#fff;padding:0 6px;border-radius:1px}}
+    #crawlBar QLineEdit,#crawlBar QComboBox{{border-radius:1px;padding:0 5px}}
     #crawlBar QPushButton:hover{{background:#505762}}
-    QPushButton#start{{background:#C51F3A;color:white;font-weight:bold;padding:6px 12px;border-radius:3px}}
-    #crawlBar QPushButton#start{{background:#C51F3A;border-color:#C51F3A;font-weight:bold}}
+    QPushButton#start{{background:#C51F3A;color:white;font-weight:bold;padding:4px 9px;border-radius:1px}}
+    #crawlBar QPushButton#start{{background:#C51F3A;border-color:#C51F3A;font-weight:bold;padding:0 8px}}
     #crawlBar QLabel#wordmark{{font-size:18px;font-weight:700}}
     #crawlBar QPushButton#start:pressed,#crawlBar QPushButton#start:hover{{background:#A3182E}}
     #crawlBar QPushButton:disabled{{color:#9298a3;background:#333740;border-color:#424751}}

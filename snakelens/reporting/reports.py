@@ -119,7 +119,7 @@ def _build(db, reparse, progress, query):
                    and "Timeout" in p.get("错误", "") and p.get("版本"))
         if timeout or (p.get("静态回退") and reparse):
             from snakelens.audit.crawl import usable_static
-            signature = hashlib.sha256(dump(["fallback-3",p["版本"],p["最终地址"],
+            signature = hashlib.sha256(dump(["fallback-4",p["版本"],p["最终地址"],
                                              settings, manual.get(u)]).encode()).hexdigest()
             if reparse and cached.get(u) == signature:
                 recovered = json.loads(query("select payload from analysis_cache where url=?",u)[0][0],
@@ -171,7 +171,7 @@ def _build(db, reparse, progress, query):
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-16", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
+                            "extract-18", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,
@@ -210,6 +210,8 @@ def _build(db, reparse, progress, query):
                             db.cache_write(writes)
                             writes.clear()
                 precomputed.update((id(kw), value) for kw, value in zip(plan, results))
+            if p.get("待复核区域"):
+                p["待复核模块"] = sorted(set(p.get("待复核模块", [])) | set(p["待复核区域"]))
             valid[u] = p
             a = p["区域"]
             for z, t in a.items():
@@ -241,18 +243,20 @@ def _build(db, reparse, progress, query):
                 **{
                     k: v
                     for k, v in p.items()
-                    if k not in ("区域", "链接", "段落", "URL")
+                    if k not in ("区域", "链接", "段落", "URL", "模板候选","提取字段","静态决策","策略签名")
                 },
             )
         )
     db.cache_write(writes)
     from snakelens.keywords import groups as keyword_groups
+    from snakelens.audit.boilerplate import separate
+    separate(valid)
     context = keyword_groups.apply(r,c,pages,rows,rivals,progress)
     for idx, row in enumerate(rows):
         if idx % 25 == 0:
             progress(dict(stage="关键词检测", keywords=idx, total_keywords=len(rows)))
         r["关键词分布"].append(
-            precomputed.get(id(row)) or match(row, valid.get(row["URL"]), c)
+            (None if "净正文" in valid.get(row["URL"], {}) else precomputed.get(id(row))) or match(row, valid.get(row["URL"]), c)
         )
     precomputed.clear()
     progress(dict(stage="跨页分析", keywords=len(rows), pages=len(pages)))
@@ -353,11 +357,25 @@ def _build(db, reparse, progress, query):
         if len(us) > 1:
             r["重复内容"].append(dict(URL=us[0], 相同正文=us[1:]))
     r["评分明细"] = []
+    from snakelens.storage.current import score_key, write_scores
+    cache_scores = reparse and hasattr(db,"connection")
+    score_cache = dict(query("select url,signature from page_scores")) if cache_scores and query(
+        "select 1 from sqlite_master where type='table' and name='page_scores'") else {}
+    score_writes = []
     byurl = group(r["关键词分布"], "URL")
     for u, p in valid.items():
         if u in rivals:
             continue
-        result = audit(p, byurl[u], c)
+        signature = score_key(p,byurl[u],c) if cache_scores else None
+        if signature and score_cache.get(u) == signature:
+            result = json.loads(query("select result from page_scores where url=?",u)[0][0])
+        else:
+            result = audit(p, byurl[u], c)
+            if signature:
+                score_writes.append((u,signature,dump(result)))
+                if len(score_writes) >= 100:
+                    write_scores(db,score_writes)
+                    score_writes.clear()
         r["评分明细"].extend(result.pop("明细", []))
         r["审计评分"].append(result)
         for issue in result["问题"]:
@@ -372,6 +390,7 @@ def _build(db, reparse, progress, query):
                 外链=sum(not l["内部"] for l in p["链接"]),
             )
         )
+    write_scores(db,score_writes)
     from snakelens.keywords.topics import analyze
 
     r["主题集群"], r["近似正文"], r["主题关系"] = analyze(

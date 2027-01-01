@@ -5,8 +5,11 @@ import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
 from snakelens.audit.analysis import extract
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-from threading import Lock, BoundedSemaphore
+from snakelens.audit.readiness import settle, track
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+from snakelens.audit import network
+from snakelens.audit.render_pool import RenderPool
 from collections import defaultdict
 from contextlib import nullcontext
 
@@ -76,31 +79,63 @@ def clean(url):
     return u._replace(netloc=u.netloc.lower(), path=u.path or "/").geturl()
 
 
+def sitemap_tree(b):
+    if b.startswith(b"\x1f\x8b"):
+        import io
+
+        b = gzip.GzipFile(fileobj=io.BytesIO(b)).read(16000000)
+    tree = etree.fromstring(
+        b, etree.XMLParser(resolve_entities=False, no_network=True)
+    )
+    return tree
+
+
 class Client:
     def __init__(self, c):
+        from snakelens.audit.pacing import Budget
+        self.budgets = defaultdict(lambda: Budget(c.get("并发", 1)))
+        self.assets = {}
+        self.asset_lock = Lock()
         self.c = c
         self.rules = {}
         self.last = defaultdict(float)
+        self.cooldown = defaultdict(float)
         self.gates = defaultdict(Lock)
         self.policies = defaultdict(Lock)
-        self.browsers = BoundedSemaphore(2)
+        self.browsers = RenderPool()
+        self.pools = {}
+        self.addresses = {}
+        self.pool_lock = Lock()
 
-    def request(self, url, robots=False, conditional=None):
-        c = self.c
+    def close(self):
+        self.browsers.close()
+        for pool in self.pools.values():
+            pool.close()
+
+    def pool_for(self, u, ip):
+        # Retain the validated address and TLS hostname, even on shared CDNs.
+        key = (u.scheme, u.netloc, ip)
+        with self.pool_lock:
+            if key in self.pools:
+                return self.pools[key], True
+            if u.scheme == "https":
+                pool = urllib3.HTTPSConnectionPool(
+                    ip, u.port or 443, server_hostname=u.hostname,
+                    assert_hostname=u.hostname, ca_certs=certifi.where(), maxsize=8,
+                )
+            else:
+                pool = urllib3.HTTPConnectionPool(ip, u.port or 80, maxsize=8)
+            pool.ConnectionCls = network.HTTPS if u.scheme == "https" else network.HTTP
+            if len(self.pools) >= 32:
+                return pool, False
+            self.pools[key] = pool
+            return pool, True
+
+    def ensure_policy(self, url):
         u = urlsplit(clean(url))
-        host = u.hostname
         origin = u.scheme + "://" + u.netloc
-        ips = [
-            ipaddress.ip_address(a[4][0])
-            for a in socket.getaddrinfo(host, u.port or 80, type=socket.SOCK_STREAM)
-        ]
-        for ip in ips:
-            if (not ip.is_global or ip.is_multicast) and not (
-                c["允许本机"] and ip.is_loopback
-            ):
-                raise ValueError("地址受限")
-        with self.policies[origin] if not robots else nullcontext():
-            if not robots and origin not in self.rules:
+        with self.policies[origin]:
+            if origin not in self.rules:
                 status, h, b = self.request(origin + "/robots.txt", True)
                 if status not in (200, 404, 410):
                     raise ValueError("robots.txt HTTP " + str(status))
@@ -109,8 +144,34 @@ class Client:
                     b.decode("utf8", "replace").splitlines() if status == 200 else []
                 )
                 self.rules[origin] = rp
-            if not robots and not self.rules[origin].can_fetch(c["UA"], url):
+            if not self.rules[origin].can_fetch(self.c["UA"], url):
                 raise ValueError("robots.txt 禁止")
+
+    def request(self, url, robots=False, conditional=None):
+        c = self.c
+        u = urlsplit(clean(url))
+        host = u.hostname
+        origin = u.scheme + "://" + u.netloc
+        with self.pool_lock:
+            expires, ip = self.addresses.get(origin, (0, None))
+        if ip is None or expires <= time.monotonic():
+            with network.timed("DNS毫秒"):
+                port = u.port or (443 if u.scheme == "https" else 80)
+                ips = [ipaddress.ip_address(a[4][0]) for a in
+                       socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+            for addr in ips:
+                if (not addr.is_global or addr.is_multicast) and not (
+                    c["允许本机"] and addr.is_loopback
+                ):
+                    raise ValueError("地址受限")
+            ip = str(next((i for i in ips if i.version == 4), ips[0]))
+            with self.pool_lock:
+                if len(self.addresses) < 32 or origin in self.addresses:
+                    self.addresses[origin] = time.monotonic()+30, ip
+        else:
+            network.add("DNS复用")
+        if not robots:
+            self.ensure_policy(url)
         delay = c["间隔"]
         if not robots:
             policy = self.rules[origin]
@@ -122,44 +183,63 @@ class Client:
             )
         if delay > 120:
             raise ValueError("站点规定的抓取间隔超过 120 秒，已跳过")
-        with self.gates[origin]:
-            time.sleep(max(0, self.last[origin] + delay - time.monotonic()))
-            self.last[origin] = time.monotonic()
-        ip = str(next((i for i in ips if i.version == 4), ips[0]))
-        pool = (
-            urllib3.HTTPSConnectionPool(
-                ip,
-                u.port or 443,
-                server_hostname=host,
-                assert_hostname=host,
-                ca_certs=certifi.where(),
-            )
-            if u.scheme == "https"
-            else urllib3.HTTPConnectionPool(ip, u.port or 80)
-        )
-        with pool:
-            r = pool.urlopen(
-                "GET",
-                u._replace(scheme="", netloc="").geturl(),
-                headers={
-                    **(conditional or {}),
-                    "Host": u.netloc.encode("idna").decode(),
-                    "User-Agent": c["UA"],
-                },
-                redirect=False,
-                retries=False,
-                timeout=c["超时"],
-                preload_content=False,
-            )
-            try:
-                b = r.read(8000001)
-                from snakelens.core.resources import downloaded
-                downloaded(len(b))
-                if len(b) > 8000000:
-                    raise ValueError("响应超过 8 MB")
-                return r.status, r.headers, b
-            finally:
-                r.close()
+        queued = time.perf_counter()
+        with self.budgets[origin].slot() as status:
+            network.add("并发排队毫秒", (time.perf_counter()-queued)*1000)
+            paced = time.perf_counter()
+            while True:
+                with self.gates[origin]:
+                    now = time.monotonic()
+                    ready = max(self.last[origin] + delay, self.cooldown[origin])
+                    if ready <= now:
+                        self.last[origin] = now
+                        break
+                    if ready - now > 120:
+                        from snakelens.audit.pacing import OriginPaused
+                        raise OriginPaused("站点限流，请稍后重试")
+                # Let in-flight responses publish Retry-After before we wake.
+                time.sleep(ready - now)
+            network.add("限速等待毫秒", (time.perf_counter()-paced)*1000)
+            network.add("请求次数")
+            pool, shared = self.pool_for(u, ip)
+            with nullcontext() if shared else pool:
+                started = time.monotonic()
+                status[0] = (408, c["超时"])
+                r = pool.urlopen(
+                    "GET",
+                    u._replace(scheme="", netloc="").geturl(),
+                    headers={
+                        **(conditional or {}),
+                        "Host": u.netloc.encode("idna").decode(),
+                        "User-Agent": c["UA"],
+                    },
+                    redirect=False,
+                    retries=False,
+                    timeout=c["超时"],
+                    preload_content=False,
+                )
+                try:
+                    with network.timed("读取毫秒"):
+                        b = r.read(8000001)
+                    from snakelens.core.resources import downloaded
+                    downloaded(len(b))
+                    if len(b) > 8000000:
+                        raise ValueError("响应超过 8 MB")
+                    status[0] = (r.status, time.monotonic()-started)
+                    if r.status in (429, 503):
+                        retry = r.headers.get("Retry-After")
+                        try:
+                            seconds = urllib3.util.Retry().parse_retry_after(retry) if retry else 0
+                        except (ValueError, OverflowError, urllib3.exceptions.InvalidHeader):
+                            seconds = 0
+                        with self.gates[origin]:
+                            self.cooldown[origin] = max(
+                                self.cooldown[origin], time.monotonic() + max(1, seconds)
+                            )
+                    return r.status, r.headers, b
+                finally:
+                    r.close()
+                    r.release_conn()
 
     def fetch(self, url, conditional=None):
         for step in range(8):
@@ -172,11 +252,15 @@ class Client:
                     s, h, b = self.request(
                         url, conditional=conditional if step == 0 else None
                     )
-                    if s < 500 or n == self.c["重试"]:
+                    if n == self.c["重试"] or (s < 500 and s not in (408, 429)):
                         break
                 except (OSError, urllib3.exceptions.HTTPError):
+                    origin = urlsplit(url)
+                    with self.pool_lock:
+                        self.addresses.pop(origin.scheme + "://" + origin.netloc, None)
                     if n == self.c["重试"]:
                         raise
+                time.sleep(min(4, 0.5 * 2 ** min(n, 3)))
             if s not in (301, 302, 303, 307, 308):
                 return url, s, h, b
             url = clean(urljoin(url, h["Location"]))
@@ -189,43 +273,39 @@ class Client:
         final, s, h, b = self.fetch(url)
         if s != 200:
             raise ValueError("Sitemap HTTP " + str(s))
-        if b.startswith(b"\x1f\x8b"):
-            import io
-
-            b = gzip.GzipFile(fileobj=io.BytesIO(b)).read(16000000)
-        tree = etree.fromstring(
-            b, etree.XMLParser(resolve_entities=False, no_network=True)
-        )
+        tree = sitemap_tree(b)
         for loc in tree.xpath('/*/*/*[local-name()="loc"]/text()'):
             if tree.tag.endswith("sitemapindex"):
                 yield from self.sitemap(clean(loc), seen)
             else:
                 yield clean(loc)
 
+    def asset(self, url, kind):
+        if kind not in ("stylesheet", "script") or urlsplit(url).query:
+            return self.request(url)
+        with self.asset_lock:
+            cached = self.assets.get(url)
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+        started = time.monotonic()
+        result = self.request(url)
+        code, headers, body = result
+        flags = {v.strip().lower() for v in headers.get("Cache-Control", "").split(",")}
+        ttl = next((int(v[8:]) for v in flags if re.fullmatch(r"max-age=[0-9]{1,9}", v)), 0)
+        age = headers.get("Age", "0")
+        if (code == 200 and len(body) <= 512000 and {"public","immutable"} <= flags
+                and not {"private","no-store","no-cache"} & {v.split("=")[0] for v in flags}
+                and "Set-Cookie" not in headers and "Vary" not in headers
+                and re.fullmatch("[0-9]{1,9}", age) and ttl > int(age)):
+            with self.asset_lock:
+                if len(self.assets) < 64:
+                    self.assets[url] = (started + min(300, ttl-int(age)), result)
+        return result
+
     def render(self, url, html, selector=""):
-        from playwright.sync_api import sync_playwright
-
         c = self.c
-        import os
-        channel = os.getenv("SNAKELENS_BROWSER", "msedge")
-        if channel not in ("msedge", "chrome"):
-            raise ValueError("动态浏览器仅支持 msedge 或 chrome")
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                channel=channel, timeout=15000,
-                headless=True,
-                args=[
-                    "--disable-background-networking",
-                    "--disable-quic",
-                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                ],
-            )
-            page = browser.new_page(
-                service_workers="block",
-                user_agent=c["UA"],
-                viewport={"width": 390 if c["移动"] else 1366, "height": 900},
-            )
 
+        def capture(page):
             deadline = time.monotonic() + c["超时"]
             def route(r):
                 q = r.request
@@ -245,7 +325,7 @@ class Client:
                         return r.abort()
                     if q.resource_type not in ("script", "xhr", "fetch", "stylesheet"):
                         return r.abort()
-                    s, h, b = self.request(q.url)
+                    s, h, b = self.asset(q.url, q.resource_type)
                     return r.fulfill(
                         status=s,
                         body=b,
@@ -257,6 +337,7 @@ class Client:
             page.route("**/*", route)
             page.route_web_socket("**/*", lambda ws: ws.close())
             page.set_default_timeout(c["超时"] * 1000)
+            pending = track(page, url)
             page.goto(url, wait_until="domcontentloaded")
             if c["等待CSS"] and selector == c["等待CSS"]:
                 page.wait_for_selector(selector)
@@ -270,12 +351,14 @@ class Client:
                         page.wait_for_selector(selector, state="attached", timeout=2500)
                 except RenderTimeout:
                     pass
-            page.wait_for_timeout(c["等待毫秒"])
+            settle(page, pending, deadline, c["等待毫秒"])
             return page.content()
+
+        return self.browsers.render(capture, c)
 
 
 def extraction_key(config,manual):
-    payload = ["dom-1",config["分类"],config["区域"],manual]
+    payload = ["dom-7",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -285,218 +368,171 @@ def usable_static(page):
                 any(areas.get(k) for k in ("短描述", "长描述", "分类介绍", "卡片", "导言", "规格")))
 
 
-def run(db, urls, c, log, control, sitemap=False, progress=None):
+def run(db, urls, c, log, control, sitemap=False, progress=None, *, single=False):
+    if single:
+        if sitemap or len(urls) != 1:
+            raise ValueError("单页复检需要一个 URL")
+        c = dict(c, 上限=1, 深度=0, 增量=True, 发现站点地图=False)
     client = Client(c)
+    try:
+        return _run(client, db, urls, c, log, control, sitemap, progress, single)
+    finally:
+        client.close()
+
+
+def _run(client, db, urls, c, log, control, sitemap, progress, single):
+    width = c.get("并发", 1)
+    if type(width) is not int or not 1 <= width <= 8:
+        raise ValueError("并发数必须为 1 至 8 的整数")
+    home = []
     if sitemap:
         urls = list(client.sitemap(clean(urls[0]), set()))
+        if not urls:
+            raise ValueError("站点地图没有可抓取的网址")
     if urls:
         seeds = list(dict.fromkeys(clean(x) for x in urls))
         if c.get("单站"):
             from snakelens.storage.sites import check
-
             check(c["站点"], seeds)
-        db.reset_queue(seeds)
-    width = c.get("并发", 1)
-    if type(width) is not int or not 1 <= width <= 8:
-        raise ValueError("并发数必须为 1 至 8 的整数")
+        if (c.get("发现站点地图") and not sitemap and len(seeds) == 1
+                and urlsplit(seeds[0]).path == "/" and not urlsplit(seeds[0]).query
+                and c["上限"] > 1 and c["深度"] > 0):
+            home = seeds
+        if not single:
+            db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
+    else:
+        stored = db.sql("select value from settings where key='crawl_context'")
+        if stored:
+            context = json.loads(stored[0][0])
+            home = context.get("home", [])
+            c = dict(c, 深度=c["深度"] or context.get("depth", 0), 发现站点地图=bool(home))
+    import asyncio
+    from snakelens.audit.pipeline import process
 
-    phases = {}
-    phase_lock = Lock()
+    task = process(client, db, c, width, log, control, progress, home, seeds[0] if single else None)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(task)
+    with ThreadPoolExecutor(1) as worker:
+        return worker.submit(asyncio.run, task).result()
 
-    def phase(url, name):
-        with phase_lock:
-            phases[url] = name
 
-    def fetch_one(row):
-        url, d = row
-        raw = dom = ""
-        children = []
-        data = dict(URL=url)
-        previous = None
-        headers = {}
-        if c.get("增量") and c["模式"] != "动态":
-            old = db.sql(
-                "select raw,data from snapshots where url=? order by id desc limit 1",
-                url,
-            )
-            if old:
-                previous = json.loads(old[0][1])
-                if (
-                    previous.get("HTTP") == 200
-                    and previous["最终地址"] == url
-                    and not previous.get("错误")
-                    and not previous.get("渲染")
-                    and previous.get("UA") == c["UA"]
-                ):
-                    headers = {
-                        k: previous[src]
-                        for k, src in [
-                            ("If-None-Match", "ETag"),
-                            ("If-Modified-Since", "LastModified"),
-                        ]
-                        if previous.get(src)
-                    }
-        try:
-            t = time.monotonic()
-            phase(url, "下载")
-            final, s, h, b = client.fetch(url, headers)
-            data.update(响应状态=s, UA=c["UA"])
-            if s == 304 and headers and final == url:
-                raw = old[0][0]
-                s = 200
-                data.update(
-                    复用原文=True,
-                    ETag=previous.get("ETag"),
-                    LastModified=previous.get("LastModified"),
-                    XRobots=previous.get("XRobots", ""),
-                )
-            data.update(
-                ETag=h.get("ETag", data.get("ETag")),
-                LastModified=h.get("Last-Modified", data.get("LastModified")),
-            )
-            data.update(
-                最终地址=final,
-                HTTP=s,
-                毫秒=round((time.monotonic() - t) * 1000),
-                字节=len(b),
-                XRobots=h.get("X-Robots-Tag", data.get("XRobots", "")),
-            )
-            if s != 200 or "html" not in h.get("Content-Type", "html").lower():
-                raise ValueError("非 HTML 或 HTTP " + str(s))
-            raw = raw or UnicodeDammit(b, is_html=True).unicode_markup
-            from snakelens.audit.profiles import wait_for
-            from bs4 import BeautifulSoup
-
-            manual = db.get("人工", {}).get(url, {})
-            phase(url, "解析")
-            initial = extract(final, raw, c, manual)
-            kind = initial["类型"]
-            rule = c.get("类型抓取", {}).get(kind, {})
-            mode = rule.get("模式") or c["模式"]
-            selector = rule.get("等待CSS") or c["等待CSS"] or wait_for(kind)
-            data["抓取策略"] = kind + " · " + mode + " · " + selector
-            # A price or SKU alone can satisfy the default wait selector while
-            # description panels or cards are still pending hydration.
-            wait_content = False
-            static_ready = False
-            if mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"]):
-                from snakelens.audit.analysis import AREAS
-                important = {"产品": ("短描述", "长描述"), "产品分类": ("卡片",),
-                             "产品列表": ("卡片",), "博客": ("导言",)}.get(kind, ())
-                pending = [z for z in important if not initial["区域"].get(z)]
-                # Generic theme fetch() calls alone do not imply missing product copy.
-                explicit_loader = re.search(r"(?i)data-(?:ajax|load-url)|aria-busy=.true|innerHTML\s*=",raw)
-                static_ready = usable_static(initial) and (
-                    (kind == "博客" and bool(initial["区域"].get("导言")))
-                    or (kind == "产品" and bool(initial["区域"].get("规格"))
-                        and any(initial["区域"].get(z) for z in important))
-                )
-                if pending and (not static_ready or explicit_loader) and re.search(
-                    r"(?i)data-(?:lazy|ajax|load-url)|aria-busy=.true|__NEXT_DATA__|innerHTML\s*=|fetch\s*\(", raw
-                ):
-                    wait_content = True
-                    selector = wait_for(kind) if kind == "博客" else ",".join(AREAS[z] for z in pending)
-                    data["抓取策略"] += " · 等待动态内容"
-            if (
-                mode == "动态"
-                or mode == "自动"
-                and (
-                    wait_content or (not static_ready and not BeautifulSoup(raw, "lxml").select_one(selector))
-                    or len(
-                        re.sub(
-                            "<[^>]+>", "", re.sub("(?is)<script.*?</script>", "", raw)
-                        ).strip()
-                    )
-                    < 100
-                )
-            ):
-                try:
-                    phase(url, "等待浏览器")
-                    with client.browsers:
-                        phase(url, "动态渲染")
-                        dom = client.render(final, raw, selector)
-                except Exception as exc:
-                    if mode != "自动" or type(exc).__name__ != "TimeoutError" or not usable_static(initial):
-                        raise
-                    data["静态回退"] = str(exc)[:180]
-                    data["抓取策略"] += " · 动态超时，使用静态内容"
-            phase(url, "解析")
-            data["渲染"] = bool(dom)
-            data.update(extract(final, dom, c, manual) if dom else initial)
-            data["提取签名"] = extraction_key(c,manual)
-            data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
-            if previous and previous.get("哈希"):
-                data["内容变化"] = data["哈希"] != previous["哈希"]
-            if d < rule.get("深度", c["深度"]):
-                for link in data["链接"]:
-                    x = link["目标"]
-                    if (
-                        link["内部"]
-                        and re.search(c["包含"], x)
-                        and not (c["排除"] and re.search(c["排除"], x))
-                    ):
-                        children.append((x, d + 1))
-        except Exception as exc:
-            data["错误"] = str(exc)[:400]
-        return url, raw, dom, data, children if "错误" not in data else []
-
-    from collections import Counter
-    from snakelens.core.resources import completed as count_page
-
-    completed = 0
-    active = {}
-    db.prepare_queue()
-    counts = dict(db.sql("select state,count(*) from queue group by state"))
-    waiting = counts.get("等待", 0)
-    pending = min(waiting, c["上限"])
-    errors = counts.get("失败", 0)
+def download(client, db, c, url, data):
+    raw = ""
     previous = None
-    stopping = False
+    headers = {}
+    if c.get("增量") and c["模式"] != "动态":
+        old = db.sql(
+            "select raw,data from snapshots where url=? order by id desc limit 1",
+            url,
+        )
+        if old:
+            previous = json.loads(old[0][1])
+            if (
+                previous.get("HTTP") == 200
+                and previous["最终地址"] == url
+                and not previous.get("错误")
+                and not previous.get("渲染")
+                and previous.get("UA") == c["UA"]
+            ):
+                headers = {
+                    k: previous[src]
+                    for k, src in [
+                        ("If-None-Match", "ETag"),
+                        ("If-Modified-Since", "LastModified"),
+                    ]
+                    if previous.get(src)
+                }
+    t = time.monotonic()
+    token = network.current.set(data)
+    try:
+        final, s, h, b = client.fetch(url, headers)
+    finally:
+        network.current.reset(token)
+    data.update(响应状态=s, UA=c["UA"])
+    if s == 304 and headers and final == url:
+        raw = old[0][0]
+        s = 200
+        data.update(
+            复用原文=True,
+            ETag=previous.get("ETag"),
+            LastModified=previous.get("LastModified"),
+            XRobots=previous.get("XRobots", ""),
+        )
+    data.update(
+        ETag=h.get("ETag", data.get("ETag")),
+        LastModified=h.get("Last-Modified", data.get("LastModified")),
+    )
+    data.update(
+        最终地址=final,
+        HTTP=s,
+        毫秒=round((time.monotonic() - t) * 1000),
+        字节=len(b),
+        XRobots=h.get("X-Robots-Tag", data.get("XRobots", "")),
+    )
+    if s != 200 or "html" not in h.get("Content-Type", "html").lower():
+        raise ValueError("非 HTML 或 HTTP " + str(s))
+    raw = raw or UnicodeDammit(b, is_html=True).unicode_markup
+    return raw, previous
 
-    def notify():
-        nonlocal previous
-        if progress:
-            with phase_lock:
-                states = dict(Counter(phases.values()))
-            value = dict(stage="抓取", processed=completed, pending=pending,
-                         errors=errors, active=states)
-            if value != previous:
-                progress(value)
-                previous = value
 
-    with ThreadPoolExecutor(max_workers=width, thread_name_prefix="crawler") as pool:
-        while completed < c["上限"]:
-            stopping = stopping or not control()
-            slots = min(width, c["上限"]-completed) - len(active)
-            if slots and not stopping:
-                # Active URLs stay resumable in SQLite until their snapshots commit.
-                rows = db.sql("select url,depth from queue where state='等待' order by rowid limit ?",width)
-                running = set(active.values())
-                for row in rows:
-                    url = row[0]
-                    if url in running:
-                        continue
-                    if not slots:
-                        break
-                    phase(url, "准备")
-                    log(f"开始 {url}")
-                    active[pool.submit(fetch_one,row)] = url
-                    slots -= 1
-            notify()
-            if not active:
-                break
-            done,_ = wait(active,timeout=0.3,return_when=FIRST_COMPLETED)
-            for future in done:
-                url = active.pop(future)
-                item = future.result()
-                if "错误" in item[3]:
-                    log(item[3]["错误"])
-                    errors += 1
-                waiting += db.commit_page(*item) - 1
-                with phase_lock:
-                    phases.pop(url,None)
-                count_page()
-                completed += 1
-                pending = min(waiting, c["上限"] - completed)
-                log(f"完成 {completed} · {url}" if "错误" not in item[3] else f"失败 · {url}")
-                notify()
+def prepare(final, raw, c, manual):
+    data = {}
+    from snakelens.audit.profiles import wait_for
+    from bs4 import BeautifulSoup
+
+    initial = extract(final, raw, c, manual)
+    kind = initial["类型"]
+    rule = c.get("类型抓取", {}).get(kind, {})
+    mode = rule.get("模式") or c["模式"]
+    selector = rule.get("等待CSS") or c["等待CSS"] or wait_for(kind)
+    data["抓取策略"] = kind + " · " + mode + " · " + selector
+    # A price or SKU alone can satisfy the default wait selector while
+    # description panels or cards are still pending hydration.
+    wait_content = False
+    static_ready = False
+    if mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"]):
+        if initial["正文加载中"]:
+            return initial, mode, "main,article,[role=main],#main,.entry-content", True, data["抓取策略"] + " · 正文加载中"
+        from snakelens.audit.analysis import AREAS
+        important = {"产品": ("短描述", "长描述"), "产品分类": ("卡片",),
+                     "产品列表": ("卡片",), "博客": ("导言",)}.get(kind, ())
+        pending = [z for z in important if not initial["区域"].get(z)]
+        # Generic theme fetch() calls alone do not imply missing product copy.
+        explicit_loader = re.search(r"(?i)data-(?:ajax|load-url)|aria-busy=.true|innerHTML\s*=",raw)
+        static_ready = usable_static(initial) and (
+            (kind == "博客" and bool(initial["区域"].get("导言")))
+            or (kind == "产品" and bool(initial["区域"].get("规格"))
+                and any(initial["区域"].get(z) for z in important))
+        )
+        # A missing H1 is an audit finding, not a reason to discard
+        # an already populated server-rendered article.
+        if (kind == "博客" and not explicit_loader and initial["区域"].get("Title")
+                and sum(block["元素"] == "p" and len(block["原文"]) >= 60
+                        for block in initial["段落"]) >= 3):
+            static_ready = True
+        if (kind in ("关于", "联系", "服务") and not explicit_loader
+                and initial["区域"].get("H1") and len(initial["区域"].get("正文", "")) >= 500):
+            static_ready = True
+        if pending and (not static_ready or explicit_loader) and re.search(
+            r"(?i)data-(?:lazy|ajax|load-url)|aria-busy=.true|__NEXT_DATA__|innerHTML\s*=|fetch\s*\(", raw
+        ):
+            wait_content = True
+            selector = wait_for(kind) if kind == "博客" else ",".join(AREAS[z] for z in pending)
+            data["抓取策略"] += " · 等待动态内容"
+    if (
+        mode == "动态"
+        or mode == "自动"
+        and (
+            wait_content or (not static_ready and not BeautifulSoup(raw, "lxml").select_one(selector))
+            or len(
+                re.sub(
+                    "<[^>]+>", "", re.sub("(?is)<script.*?</script>", "", raw)
+                ).strip()
+            )
+            < 100
+        )
+    ):
+        return initial, mode, selector, True, data["抓取策略"]
+    return initial, mode, selector, False, data["抓取策略"]
