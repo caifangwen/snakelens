@@ -31,6 +31,7 @@ TOOLS = {
     "get_project_summary": "project summary",
     "crawl_page": "crawl page",
     "crawl_website": "crawl website",
+    "get_series_keywords": "keywords series",
     "get_page_current": "page current",
     "get_page_context": "page context",
     "list_urls": "page list",

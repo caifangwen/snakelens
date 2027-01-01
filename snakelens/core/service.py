@@ -201,6 +201,11 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             from snakelens.audit.crawl_metrics import ACTIONS, summarize
             if base == "crawl" and action in ACTIONS:
                 return paginate(r, summarize(db, action, set(urls), q), q)
+            if cmd == "keywords series":
+                from snakelens.keywords.series import indexed
+                if len(urls) != 1:
+                    raise ValueError("请指定一个产品或分类页 --url")
+                return paginate(r,indexed(db,urls[0]),q)
             if cmd in ("page current", "page recheck"):
                 from snakelens.storage.current import sync, details
                 if len(urls) != 1:

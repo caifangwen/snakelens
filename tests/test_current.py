@@ -58,3 +58,35 @@ class Current(unittest.TestCase):
             self.assertEqual(get.call_count,2)
             self.assertEqual(get.call_args.args,(self.a,{"If-None-Match":"v1"}))
         self.assertEqual(self.db.sql("select url,state from queue"),[(self.b,"等待")])
+
+    def test_series_is_observation_only(self):
+        from snakelens.keywords.series import indexed, from_report
+        cat = "https://example.org/product-category/pans/"
+        third = "https://example.org/product/c"
+        other = "https://example.org/de/product/pan"
+        for url,lang,title in [(self.a,"en","Stainless Steel Pan"),
+                               (self.b,"en","Stainless Steel Pot"),
+                               (third,"en","Copper Pan"),(other,"de","Stainless Steel")]:
+            raw=f'<html lang="{lang}"><body class="single-product"><main><h1>{title}</h1></main></body></html>'
+            self.db.save(url,raw,"",dict(URL=url,最终地址=url,HTTP=200,XRobots="",**extract(url,raw,DEFAULT,{})))
+        raw = '<html lang="en"><body class="tax-product_cat"><main>' + "".join(
+            f'<div class="product-card"><a href="{url}">Item {i}</a></div>'
+            for i,url in enumerate([self.a,self.b,third,other])) + '</main></body></html>'
+        self.db.save(cat,raw,"",dict(URL=cat,最终地址=cat,HTTP=200,XRobots="",**extract(cat,raw,DEFAULT,{})))
+        report = build(self.db)
+        found = indexed(self.db,third)
+        self.assertTrue(found)
+        self.assertEqual(found,from_report(report,[third]))
+        item = next(x for x in found if x["关键词"]=="stainless steel")
+        self.assertEqual(item["出现页"],2)
+        self.assertEqual(item["系列页"],3)
+        self.assertNotIn(other,item["适用页面"])
+        rule = dict(名称="系列",页面类型="产品",选中网址=item["适用页面"],策略="只看分布",
+                    角色="辅助",词条=[dict(关键词=item["关键词"],类别="次要")])
+        self.db.put("配置",dict(共享词组=[rule]))
+        after = build(self.db)
+        self.assertEqual(after["词组分布"][0]["出现页"],2)
+        for field in ("蚕食线索","缺失词","审计评分","关键词映射"):
+            self.assertEqual(report[field],after[field])
+        self.save(self.b,"Changed")
+        self.assertNotIn("stainless steel",[x["关键词"] for x in indexed(self.db,third)])
