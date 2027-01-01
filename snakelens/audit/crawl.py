@@ -368,15 +368,19 @@ def usable_static(page):
                 any(areas.get(k) for k in ("短描述", "长描述", "分类介绍", "卡片", "导言", "规格")))
 
 
-def run(db, urls, c, log, control, sitemap=False, progress=None):
+def run(db, urls, c, log, control, sitemap=False, progress=None, *, single=False):
+    if single:
+        if sitemap or len(urls) != 1:
+            raise ValueError("单页复检需要一个 URL")
+        c = dict(c, 上限=1, 深度=0, 增量=True, 发现站点地图=False)
     client = Client(c)
     try:
-        return _run(client, db, urls, c, log, control, sitemap, progress)
+        return _run(client, db, urls, c, log, control, sitemap, progress, single)
     finally:
         client.close()
 
 
-def _run(client, db, urls, c, log, control, sitemap, progress):
+def _run(client, db, urls, c, log, control, sitemap, progress, single):
     width = c.get("并发", 1)
     if type(width) is not int or not 1 <= width <= 8:
         raise ValueError("并发数必须为 1 至 8 的整数")
@@ -394,7 +398,8 @@ def _run(client, db, urls, c, log, control, sitemap, progress):
                 and urlsplit(seeds[0]).path == "/" and not urlsplit(seeds[0]).query
                 and c["上限"] > 1 and c["深度"] > 0):
             home = seeds
-        db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
+        if not single:
+            db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
     else:
         stored = db.sql("select value from settings where key='crawl_context'")
         if stored:
@@ -404,7 +409,7 @@ def _run(client, db, urls, c, log, control, sitemap, progress):
     import asyncio
     from snakelens.audit.pipeline import process
 
-    task = process(client, db, c, width, log, control, progress, home)
+    task = process(client, db, c, width, log, control, progress, home, seeds[0] if single else None)
     try:
         asyncio.get_running_loop()
     except RuntimeError:

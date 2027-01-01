@@ -39,3 +39,22 @@ class Current(unittest.TestCase):
         expected = build(self.db,True)["审计评分"]
         with patch("snakelens.reporting.reports.audit",side_effect=AssertionError("recomputed")):
             self.assertEqual(build(self.db,True)["审计评分"],expected)
+
+    def test_recheck_does_not_replace_crawl(self):
+        from snakelens.core.service import execute, Input
+        self.db.reset_queue([self.b])
+        response = (self.a,200,{"ETag":"v1"},b"<main><h1>Steel</h1></main>")
+        with patch("snakelens.core.service.path",return_value=self.db.path), \
+             patch("snakelens.audit.crawl.Client.fetch",return_value=response) as get, \
+             patch("snakelens.core.service.build",side_effect=AssertionError("full report")):
+            q = Input(url=self.a,render="static")
+            first = execute("page recheck",q)
+            self.assertEqual(first.status,"completed",first.errors)
+            get.return_value = (self.a,304,{},b"")
+            with patch("snakelens.audit.pipeline.prepare",side_effect=AssertionError("parsed")):
+                second = execute("page recheck",q)
+            self.assertEqual(second.status,"completed",second.errors)
+            self.assertEqual(second.data[0]["变化字段"],[])
+            self.assertEqual(get.call_count,2)
+            self.assertEqual(get.call_args.args,(self.a,{"If-None-Match":"v1"}))
+        self.assertEqual(self.db.sql("select url,state from queue"),[(self.b,"等待")])
