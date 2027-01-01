@@ -11,7 +11,7 @@ ACTIONS = ("benchmark", "diagnose", "quality", "stats", "templates")
 def summarize(db, action, urls, q):
     rows = []
     groups = defaultdict(list)
-    fields = "URL HTTP 响应状态 错误 类型 采集质量 正文加载中 模板 渲染依据 待复核区域 静态证据 动态证据 渲染增益 静态回退".split()
+    fields = "URL HTTP 响应状态 错误 类型 采集质量 正文加载中 模板 渲染依据 待复核区域 静态证据 动态证据 最终提取长度 内容差异 渲染增益 静态回退".split()
     times = "DNS毫秒 并发排队毫秒 限速等待毫秒 连接毫秒 响应头等待毫秒 读取毫秒 下载毫秒 解析毫秒 渲染毫秒 采集毫秒".split()
     if action != "quality":
         fields += times + "请求次数 新建连接 DNS复用 字节 渲染 复用提取 复用原文 恢复阶段 内容变化".split()

@@ -358,7 +358,7 @@ class Client:
 
 
 def extraction_key(config,manual):
-    payload = ["dom-6",config["分类"],config["区域"],manual]
+    payload = ["dom-7",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 

@@ -248,6 +248,18 @@ def extract(url, html, c, manual):
             txt(el) for el in s.select("main a,main button,main .w-btn,main [role=button]")
             if re.search(r"(?i)inquir|quotation|get a quote|add to cart|request pricing", txt(el))
         ))
+    # Preserve compact source evidence before visibility and template pruning.
+    source_root = next(iter(index["main"]), None)
+    source = {k:len(a.get(k, "")) for k in ("短描述","长描述","规格","卡片","导言")
+              if k not in overrides}
+    def specs(nodes):
+        return "\n".join(txt(node) for node in nodes
+                         if not node.find_parent("form") and not node.select_one("input,textarea"))
+
+    if "规格" in source:
+        source["规格"] = len(specs(select_fast(s, AREAS["规格"])))
+    if source_root is not None and "正文" not in overrides:
+        source["正文"] = len(txt(source_root))
     # Limit selector evaluation to candidates, preserving document order and
     # nested hidden text semantics before detaching any subtree.
     import soupsieve
@@ -279,8 +291,7 @@ def extract(url, html, c, manual):
     if "ALT" not in custom:
         a["ALT"] = "\n".join(i.get("alt","") for i in main.find_all("img"))
     if "规格" not in custom:
-        a["规格"] = "\n".join(txt(node) for node in main.select(AREAS["规格"])
-                                if not node.find_parent("form") and not node.select_one("input,textarea"))
+        a["规格"] = specs(main.select(AREAS["规格"]))
     if "CTA" not in custom:
         a["CTA"] = gather(main, "a.w-btn,a.cta,form,.add_to_cart,[href*=quote]") or a.get("采购意图","")
     seen = set()
@@ -487,6 +498,7 @@ def extract(url, html, c, manual):
     return dict(
         类型=kind,
         产品链接=product_links,
+        清理前长度=source,
         正文加载中=bool(re.search("aria-busy|skeleton|data-loading", html, re.I) and s.select_one(BUSY_CONTENT)),
         结构=main.name + "." + ".".join(x for x in main.get("class", []) if not re.search(r"\d", x)),
         模板候选=candidates if "正文" not in custom else [],
