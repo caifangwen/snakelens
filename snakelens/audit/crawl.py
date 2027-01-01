@@ -4,7 +4,8 @@ from urllib.robotparser import RobotFileParser
 import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
-from snakelens.audit.analysis import BUSY_CONTENT, extract
+from snakelens.audit.analysis import extract
+from snakelens.audit.readiness import settle, track
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from snakelens.audit import network
@@ -336,6 +337,7 @@ class Client:
             page.route("**/*", route)
             page.route_web_socket("**/*", lambda ws: ws.close())
             page.set_default_timeout(c["超时"] * 1000)
+            pending = track(page, url)
             page.goto(url, wait_until="domcontentloaded")
             if c["等待CSS"] and selector == c["等待CSS"]:
                 page.wait_for_selector(selector)
@@ -349,22 +351,14 @@ class Client:
                         page.wait_for_selector(selector, state="attached", timeout=2500)
                 except RenderTimeout:
                     pass
-            page.wait_for_timeout(c["等待毫秒"])
-            # A matching heading or container may still be a loading shell.
-            remaining = min(2500, int((deadline - time.monotonic()) * 1000))
-            if remaining > 0 and page.locator(BUSY_CONTENT).count():
-                from playwright.sync_api import TimeoutError as RenderTimeout
-                try:
-                    page.locator(BUSY_CONTENT).first.wait_for(state="detached", timeout=remaining)
-                except RenderTimeout:
-                    pass  # Extraction records unresolved busy regions for review.
+            settle(page, pending, deadline, c["等待毫秒"])
             return page.content()
 
         return self.browsers.render(capture, c)
 
 
 def extraction_key(config,manual):
-    payload = ["dom-5",config["分类"],config["区域"],manual]
+    payload = ["dom-7",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -374,15 +368,19 @@ def usable_static(page):
                 any(areas.get(k) for k in ("短描述", "长描述", "分类介绍", "卡片", "导言", "规格")))
 
 
-def run(db, urls, c, log, control, sitemap=False, progress=None):
+def run(db, urls, c, log, control, sitemap=False, progress=None, *, single=False):
+    if single:
+        if sitemap or len(urls) != 1:
+            raise ValueError("单页复检需要一个 URL")
+        c = dict(c, 上限=1, 深度=0, 增量=True, 发现站点地图=False)
     client = Client(c)
     try:
-        return _run(client, db, urls, c, log, control, sitemap, progress)
+        return _run(client, db, urls, c, log, control, sitemap, progress, single)
     finally:
         client.close()
 
 
-def _run(client, db, urls, c, log, control, sitemap, progress):
+def _run(client, db, urls, c, log, control, sitemap, progress, single):
     width = c.get("并发", 1)
     if type(width) is not int or not 1 <= width <= 8:
         raise ValueError("并发数必须为 1 至 8 的整数")
@@ -400,7 +398,8 @@ def _run(client, db, urls, c, log, control, sitemap, progress):
                 and urlsplit(seeds[0]).path == "/" and not urlsplit(seeds[0]).query
                 and c["上限"] > 1 and c["深度"] > 0):
             home = seeds
-        db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
+        if not single:
+            db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
     else:
         stored = db.sql("select value from settings where key='crawl_context'")
         if stored:
@@ -410,7 +409,7 @@ def _run(client, db, urls, c, log, control, sitemap, progress):
     import asyncio
     from snakelens.audit.pipeline import process
 
-    task = process(client, db, c, width, log, control, progress, home)
+    task = process(client, db, c, width, log, control, progress, home, seeds[0] if single else None)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
