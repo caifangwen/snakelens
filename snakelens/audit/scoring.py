@@ -187,6 +187,11 @@ def match(row, p, c):
     if not p or p.get("错误"):
         return r
     a = p["区域"]
+    if "净正文" in p:
+        from snakelens.audit.analysis import words
+        a = dict(a, 正文=p["净正文"])
+        p = dict(p, 词数=len(words(a["正文"])),
+                 段落=[b for b in p["段落"] if b["序号"] not in p["模板段落"]])
     body = norm(a["正文"])
     targets = (
         (row.get("目标区域") or target_for(p["类型"], cat))
@@ -433,6 +438,7 @@ def audit(p, rows, c):
     required = c.get("必需", {}).get(k, NEED.get(k, "")).split()
     if (p.get("档案提取") or p.get("静态回退")):
         required = [z for z in required if z in a]
+    required = [x for x in required if x not in p.get("待复核区域", [])]
     missing = [x for x in required if not a.get(x)]
     weights = c["权重"].get(u, c["权重"].get(k, WEIGHTS.get(k)))
     primary = lambda x: (x.get("角色") or ALIASES.get(x["类别"], x["类别"])) == "核心"
