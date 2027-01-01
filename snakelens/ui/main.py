@@ -281,9 +281,7 @@ class Window(QMainWindow):
                     "另存精简副本": self.archive_copy,
                     "工作流编辑器": self.workflow_editor,
                     "定期复检": self.schedule,
-                    "网站结构与主题导航": lambda: Graph(
-                        self, self.data, self.url.text()
-                    ).exec(),
+                    "内链结构与明细": self.link_workspace,
                     "编辑当前数据表": lambda: self.edit(self.nav.currentItem().text()),
                     "选中行转任务": self.tasks,
                     "批量更新任务状态": self.change_tasks,
@@ -610,6 +608,15 @@ class Window(QMainWindow):
         from snakelens.integrations.budget import ranked
         rows = sorted(ranked(self.data),key=lambda x:-x["优先指数"])
         self.ready(("本地优化建议",rows))
+
+    def link_workspace(self):
+        if not self.data:
+            return
+        rows = self.selected() if self.table.selectionModel() else []
+        focus = rows[0].get("URL") if rows else self.url.text().strip()
+        dialog = Graph(self,self.data,focus)
+        dialog.exec()
+        dialog.deleteLater()
 
     def insights(self):
         project = self.project.currentText()

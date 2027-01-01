@@ -357,11 +357,25 @@ def _build(db, reparse, progress, query):
         if len(us) > 1:
             r["重复内容"].append(dict(URL=us[0], 相同正文=us[1:]))
     r["评分明细"] = []
+    from snakelens.storage.current import score_key, write_scores
+    cache_scores = reparse and hasattr(db,"connection")
+    score_cache = dict(query("select url,signature from page_scores")) if cache_scores and query(
+        "select 1 from sqlite_master where type='table' and name='page_scores'") else {}
+    score_writes = []
     byurl = group(r["关键词分布"], "URL")
     for u, p in valid.items():
         if u in rivals:
             continue
-        result = audit(p, byurl[u], c)
+        signature = score_key(p,byurl[u],c) if cache_scores else None
+        if signature and score_cache.get(u) == signature:
+            result = json.loads(query("select result from page_scores where url=?",u)[0][0])
+        else:
+            result = audit(p, byurl[u], c)
+            if signature:
+                score_writes.append((u,signature,dump(result)))
+                if len(score_writes) >= 100:
+                    write_scores(db,score_writes)
+                    score_writes.clear()
         r["评分明细"].extend(result.pop("明细", []))
         r["审计评分"].append(result)
         for issue in result["问题"]:
@@ -376,6 +390,7 @@ def _build(db, reparse, progress, query):
                 外链=sum(not l["内部"] for l in p["链接"]),
             )
         )
+    write_scores(db,score_writes)
     from snakelens.keywords.topics import analyze
 
     r["主题集群"], r["近似正文"], r["主题关系"] = analyze(
