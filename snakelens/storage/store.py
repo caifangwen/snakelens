@@ -1,7 +1,8 @@
 import sqlite3, json, os
 from pathlib import Path
 from datetime import datetime
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
+from threading import local as thread_local
 
 local = Path(os.environ["LOCALAPPDATA"])
 default_root = local / "SnakeLens"
@@ -43,6 +44,7 @@ def unpack(value):
 class DB:
     def __init__(self, path):
         self.path = path
+        self._writer = thread_local()
         with closing(sqlite3.connect(path, timeout=30)) as c:
             version = c.execute("pragma user_version").fetchone()[0]
             if version == 2:
@@ -51,6 +53,21 @@ class DB:
                 raise ValueError("需要新版程序")
             c.execute("pragma journal_mode=WAL")
             c.executescript(Path(__file__).parents[1].joinpath("schema.sql").read_text("utf8"))
+
+    @contextmanager
+    def crawl_writer(self):
+        # Pin the WAL on the coordinator thread. Each stage still commits
+        # independently. HTTP workers keep their own read connections.
+        with closing(sqlite3.connect(self.path, timeout=30)) as conn:
+            self._writer.conn = conn
+            try:
+                yield
+            finally:
+                del self._writer.conn
+
+    def connection(self):
+        conn = getattr(self._writer, "conn", None)
+        return nullcontext(conn) if conn is not None else closing(sqlite3.connect(self.path, timeout=30))
 
     def sql(self, s, *args):
         with self.session() as query:
@@ -64,7 +81,7 @@ class DB:
                 return [tuple(map(unpack, row)) for row in cursor]
             return cursor.fetchall()
 
-        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+        with self.connection() as c, c:
             yield query
 
     def get(self, k, default=None):
@@ -93,14 +110,15 @@ class DB:
         self.sql("replace into records values(?,?)", k, dump(x))
 
     def save(self, url, raw, dom, data):
-        self.sql(
-            "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
-            url,
-            now(),
-            compact(raw),
-            compact(dom),
-            dump(data),
-        )
+        with self.connection() as c, c:
+            self._snapshot(c, url, raw, dom, data)
+
+    def _snapshot(self, c, url, raw, dom, data):
+        from snakelens.storage.current import ensure, project
+        ensure(c)
+        row = c.execute("insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
+                        (url, now(), compact(raw), compact(dom), dump(data)))
+        project(c, url, row.lastrowid, data)
 
     def prepare_queue(self):
         # Older v2 projects only need this index when crawling or resuming.
@@ -108,9 +126,10 @@ class DB:
 
         self.sql("CREATE TABLE IF NOT EXISTS crawl_stage(url TEXT PRIMARY KEY, signature TEXT, raw BLOB, dom BLOB, data TEXT)")
 
-    def reset_queue(self, seeds):
+    def reset_queue(self, seeds, context=None):
         self.prepare_queue()
-        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+        with self.connection() as c, c:
+            c.execute("replace into settings values('crawl_context', ?)", (dump(context or {}),))
             c.execute("delete from crawl_stage")
             c.execute("delete from queue")
             c.executemany(
@@ -123,13 +142,10 @@ class DB:
 
     def commit_batch(self, items):
         added = 0
-        with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+        with self.connection() as c, c:
             for url, raw, dom, data, children in items:
                 c.execute("delete from crawl_stage where url=?", (url,))
-                c.execute(
-                    "insert into snapshots(url,stamp,raw,dom,data) values(?,?,?,?,?)",
-                    (url, now(), compact(raw), compact(dom), dump(data)),
-                )
+                self._snapshot(c, url, raw, dom, data)
                 added += c.executemany("insert or ignore into queue values(?,?,'等待','')", children).rowcount
                 c.execute(
                     "update queue set state=?,error=? where url=?",
@@ -140,7 +156,7 @@ class DB:
 
     def cache_write(self, items):
         if items:
-            with closing(sqlite3.connect(self.path, timeout=30)) as c, c:
+            with self.connection() as c, c:
                 c.executemany("replace into analysis_cache values(?,?,?)", items)
 
     def page_headers(self, target, prefix, limit, offset):

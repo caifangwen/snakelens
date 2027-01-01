@@ -23,11 +23,11 @@ GROUPS = dict(
     recommend="list",
     indexability="list",
     project="list create summary",
-    crawl="page website sitemap resume",
-    page="list context",
+    crawl="page website sitemap resume benchmark diagnose quality stats templates",
+    page="list context current recheck",
     classify="list",
     extract="list",
-    keywords="import analyze",
+    keywords="import analyze series",
     mapping="list add copy move edit adopt delete",
     architecture="list",
     linkissues="list",
@@ -226,9 +226,11 @@ def factory(cmd):
         enabled |= {"fields", "output_path"}
     if base not in ("jobs", "config", "workflow", "project", "report"):
         enabled |= {"url", "page_type", "prefix"}
+    if cmd == "page recheck":
+        enabled |= {"timeout","render","cache_only"}
     if base == "project" and verb == "create":
         enabled.add("url")
-    if base == "crawl" or cmd == "audit page":
+    if (base == "crawl" and verb in ("page","website","sitemap","resume")) or cmd == "audit page":
         enabled |= {"render", "timeout", "verbose", "max_pages"}
         if base == "crawl":
             enabled |= {"urls_file", "depth", "incremental", "concurrency"}
@@ -298,6 +300,8 @@ def factory(cmd):
         enabled = {"project", "job_id", "dry_run"}
     if base == "workflow":
         enabled = {"file", "background", "dry_run", "resume", "allow_google"}
+    if cmd == "page recheck":
+        enabled |= {"timeout","render","cache_only"}
     if base == "project" and verb == "create":
         enabled = {"project", "url", "dry_run"}
     if verb == "import":

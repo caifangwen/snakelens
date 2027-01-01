@@ -4,6 +4,10 @@ from threading import Condition
 import time
 
 
+class OriginPaused(ValueError):
+    """Leave pending URLs resumable when the origin stops responding."""
+
+
 class Budget:
     def __init__(self, maximum):
         self.maximum = maximum
@@ -18,7 +22,7 @@ class Budget:
         with self.lock:
             self.lock.wait_for(lambda: self.active < self.width)
             if time.monotonic() < self.pause_until:
-                raise ValueError("站点连续限流或超时，暂停请求")
+                raise OriginPaused("站点连续限流或超时，暂停请求")
             self.active += 1
         status = [None]
         try:
