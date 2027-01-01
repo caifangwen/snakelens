@@ -4,9 +4,11 @@ from urllib.robotparser import RobotFileParser
 import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
-from snakelens.audit.analysis import BUSY_CONTENT, extract
+from snakelens.audit.analysis import extract
+from snakelens.audit.readiness import settle, track
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
+from snakelens.audit import network
 from snakelens.audit.render_pool import RenderPool
 from collections import defaultdict
 from contextlib import nullcontext
@@ -102,6 +104,7 @@ class Client:
         self.policies = defaultdict(Lock)
         self.browsers = RenderPool()
         self.pools = {}
+        self.addresses = {}
         self.pool_lock = Lock()
 
     def close(self):
@@ -122,6 +125,7 @@ class Client:
                 )
             else:
                 pool = urllib3.HTTPConnectionPool(ip, u.port or 80, maxsize=8)
+            pool.ConnectionCls = network.HTTPS if u.scheme == "https" else network.HTTP
             if len(self.pools) >= 32:
                 return pool, False
             self.pools[key] = pool
@@ -148,15 +152,24 @@ class Client:
         u = urlsplit(clean(url))
         host = u.hostname
         origin = u.scheme + "://" + u.netloc
-        ips = [
-            ipaddress.ip_address(a[4][0])
-            for a in socket.getaddrinfo(host, u.port or 80, type=socket.SOCK_STREAM)
-        ]
-        for ip in ips:
-            if (not ip.is_global or ip.is_multicast) and not (
-                c["允许本机"] and ip.is_loopback
-            ):
-                raise ValueError("地址受限")
+        with self.pool_lock:
+            expires, ip = self.addresses.get(origin, (0, None))
+        if ip is None or expires <= time.monotonic():
+            with network.timed("DNS毫秒"):
+                port = u.port or (443 if u.scheme == "https" else 80)
+                ips = [ipaddress.ip_address(a[4][0]) for a in
+                       socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+            for addr in ips:
+                if (not addr.is_global or addr.is_multicast) and not (
+                    c["允许本机"] and addr.is_loopback
+                ):
+                    raise ValueError("地址受限")
+            ip = str(next((i for i in ips if i.version == 4), ips[0]))
+            with self.pool_lock:
+                if len(self.addresses) < 32 or origin in self.addresses:
+                    self.addresses[origin] = time.monotonic()+30, ip
+        else:
+            network.add("DNS复用")
         if not robots:
             self.ensure_policy(url)
         delay = c["间隔"]
@@ -170,7 +183,10 @@ class Client:
             )
         if delay > 120:
             raise ValueError("站点规定的抓取间隔超过 120 秒，已跳过")
+        queued = time.perf_counter()
         with self.budgets[origin].slot() as status:
+            network.add("并发排队毫秒", (time.perf_counter()-queued)*1000)
+            paced = time.perf_counter()
             while True:
                 with self.gates[origin]:
                     now = time.monotonic()
@@ -183,7 +199,8 @@ class Client:
                         raise OriginPaused("站点限流，请稍后重试")
                 # Let in-flight responses publish Retry-After before we wake.
                 time.sleep(ready - now)
-            ip = str(next((i for i in ips if i.version == 4), ips[0]))
+            network.add("限速等待毫秒", (time.perf_counter()-paced)*1000)
+            network.add("请求次数")
             pool, shared = self.pool_for(u, ip)
             with nullcontext() if shared else pool:
                 started = time.monotonic()
@@ -202,7 +219,8 @@ class Client:
                     preload_content=False,
                 )
                 try:
-                    b = r.read(8000001)
+                    with network.timed("读取毫秒"):
+                        b = r.read(8000001)
                     from snakelens.core.resources import downloaded
                     downloaded(len(b))
                     if len(b) > 8000000:
@@ -237,6 +255,9 @@ class Client:
                     if n == self.c["重试"] or (s < 500 and s not in (408, 429)):
                         break
                 except (OSError, urllib3.exceptions.HTTPError):
+                    origin = urlsplit(url)
+                    with self.pool_lock:
+                        self.addresses.pop(origin.scheme + "://" + origin.netloc, None)
                     if n == self.c["重试"]:
                         raise
                 time.sleep(min(4, 0.5 * 2 ** min(n, 3)))
@@ -316,6 +337,7 @@ class Client:
             page.route("**/*", route)
             page.route_web_socket("**/*", lambda ws: ws.close())
             page.set_default_timeout(c["超时"] * 1000)
+            pending = track(page, url)
             page.goto(url, wait_until="domcontentloaded")
             if c["等待CSS"] and selector == c["等待CSS"]:
                 page.wait_for_selector(selector)
@@ -329,22 +351,14 @@ class Client:
                         page.wait_for_selector(selector, state="attached", timeout=2500)
                 except RenderTimeout:
                     pass
-            page.wait_for_timeout(c["等待毫秒"])
-            # A matching heading or container may still be a loading shell.
-            remaining = min(2500, int((deadline - time.monotonic()) * 1000))
-            if remaining > 0 and page.locator(BUSY_CONTENT).count():
-                from playwright.sync_api import TimeoutError as RenderTimeout
-                try:
-                    page.locator(BUSY_CONTENT).first.wait_for(state="detached", timeout=remaining)
-                except RenderTimeout:
-                    pass  # Extraction records unresolved busy regions for review.
+            settle(page, pending, deadline, c["等待毫秒"])
             return page.content()
 
         return self.browsers.render(capture, c)
 
 
 def extraction_key(config,manual):
-    payload = ["dom-5",config["分类"],config["区域"],manual]
+    payload = ["dom-7",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -354,15 +368,19 @@ def usable_static(page):
                 any(areas.get(k) for k in ("短描述", "长描述", "分类介绍", "卡片", "导言", "规格")))
 
 
-def run(db, urls, c, log, control, sitemap=False, progress=None):
+def run(db, urls, c, log, control, sitemap=False, progress=None, *, single=False):
+    if single:
+        if sitemap or len(urls) != 1:
+            raise ValueError("单页复检需要一个 URL")
+        c = dict(c, 上限=1, 深度=0, 增量=True, 发现站点地图=False)
     client = Client(c)
     try:
-        return _run(client, db, urls, c, log, control, sitemap, progress)
+        return _run(client, db, urls, c, log, control, sitemap, progress, single)
     finally:
         client.close()
 
 
-def _run(client, db, urls, c, log, control, sitemap, progress):
+def _run(client, db, urls, c, log, control, sitemap, progress, single):
     width = c.get("并发", 1)
     if type(width) is not int or not 1 <= width <= 8:
         raise ValueError("并发数必须为 1 至 8 的整数")
@@ -380,7 +398,8 @@ def _run(client, db, urls, c, log, control, sitemap, progress):
                 and urlsplit(seeds[0]).path == "/" and not urlsplit(seeds[0]).query
                 and c["上限"] > 1 and c["深度"] > 0):
             home = seeds
-        db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
+        if not single:
+            db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
     else:
         stored = db.sql("select value from settings where key='crawl_context'")
         if stored:
@@ -390,7 +409,7 @@ def _run(client, db, urls, c, log, control, sitemap, progress):
     import asyncio
     from snakelens.audit.pipeline import process
 
-    task = process(client, db, c, width, log, control, progress, home)
+    task = process(client, db, c, width, log, control, progress, home, seeds[0] if single else None)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -426,7 +445,11 @@ def download(client, db, c, url, data):
                     if previous.get(src)
                 }
     t = time.monotonic()
-    final, s, h, b = client.fetch(url, headers)
+    token = network.current.set(data)
+    try:
+        final, s, h, b = client.fetch(url, headers)
+    finally:
+        network.current.reset(token)
     data.update(响应状态=s, UA=c["UA"])
     if s == 304 and headers and final == url:
         raw = old[0][0]
