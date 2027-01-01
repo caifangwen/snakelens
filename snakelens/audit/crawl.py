@@ -91,6 +91,10 @@ def sitemap_tree(b):
 
 class Client:
     def __init__(self, c):
+        from snakelens.audit.pacing import Budget
+        self.budgets = defaultdict(lambda: Budget(c.get("并发", 1)))
+        self.assets = {}
+        self.asset_lock = Lock()
         self.c = c
         self.rules = {}
         self.last = defaultdict(float)
@@ -161,52 +165,56 @@ class Client:
             )
         if delay > 120:
             raise ValueError("站点规定的抓取间隔超过 120 秒，已跳过")
-        with self.gates[origin]:
-            while True:
-                now = time.monotonic()
-                ready = max(self.last[origin] + delay, self.cooldown[origin])
-                if ready <= now:
-                    break
-                if ready - now > 120:
-                    raise ValueError("站点限流，请稍后重试")
-                time.sleep(ready - now)
-            self.last[origin] = time.monotonic()
-        ip = str(next((i for i in ips if i.version == 4), ips[0]))
-        pool, shared = self.pool_for(u, ip)
-        with nullcontext() if shared else pool:
-            r = pool.urlopen(
-                "GET",
-                u._replace(scheme="", netloc="").geturl(),
-                headers={
-                    **(conditional or {}),
-                    "Host": u.netloc.encode("idna").decode(),
-                    "User-Agent": c["UA"],
-                },
-                redirect=False,
-                retries=False,
-                timeout=c["超时"],
-                preload_content=False,
-            )
-            try:
-                b = r.read(8000001)
-                from snakelens.core.resources import downloaded
-                downloaded(len(b))
-                if len(b) > 8000000:
-                    raise ValueError("响应超过 8 MB")
-                if r.status in (429, 503):
-                    retry = r.headers.get("Retry-After")
-                    try:
-                        seconds = urllib3.util.Retry().parse_retry_after(retry) if retry else 0
-                    except (ValueError, OverflowError, urllib3.exceptions.InvalidHeader):
-                        seconds = 0
-                    with self.gates[origin]:
-                        self.cooldown[origin] = max(
-                            self.cooldown[origin], time.monotonic() + max(1, seconds)
-                        )
-                return r.status, r.headers, b
-            finally:
-                r.close()
-                r.release_conn()
+        with self.budgets[origin].slot() as status:
+            with self.gates[origin]:
+                while True:
+                    now = time.monotonic()
+                    ready = max(self.last[origin] + delay, self.cooldown[origin])
+                    if ready <= now:
+                        break
+                    if ready - now > 120:
+                        raise ValueError("站点限流，请稍后重试")
+                    time.sleep(ready - now)
+                self.last[origin] = time.monotonic()
+            ip = str(next((i for i in ips if i.version == 4), ips[0]))
+            pool, shared = self.pool_for(u, ip)
+            with nullcontext() if shared else pool:
+                started = time.monotonic()
+                status[0] = (408, c["超时"])
+                r = pool.urlopen(
+                    "GET",
+                    u._replace(scheme="", netloc="").geturl(),
+                    headers={
+                        **(conditional or {}),
+                        "Host": u.netloc.encode("idna").decode(),
+                        "User-Agent": c["UA"],
+                    },
+                    redirect=False,
+                    retries=False,
+                    timeout=c["超时"],
+                    preload_content=False,
+                )
+                try:
+                    b = r.read(8000001)
+                    from snakelens.core.resources import downloaded
+                    downloaded(len(b))
+                    if len(b) > 8000000:
+                        raise ValueError("响应超过 8 MB")
+                    status[0] = (r.status, time.monotonic()-started)
+                    if r.status in (429, 503):
+                        retry = r.headers.get("Retry-After")
+                        try:
+                            seconds = urllib3.util.Retry().parse_retry_after(retry) if retry else 0
+                        except (ValueError, OverflowError, urllib3.exceptions.InvalidHeader):
+                            seconds = 0
+                        with self.gates[origin]:
+                            self.cooldown[origin] = max(
+                                self.cooldown[origin], time.monotonic() + max(1, seconds)
+                            )
+                    return r.status, r.headers, b
+                finally:
+                    r.close()
+                    r.release_conn()
 
     def fetch(self, url, conditional=None):
         for step in range(8):
@@ -244,6 +252,28 @@ class Client:
             else:
                 yield clean(loc)
 
+    def asset(self, url, kind):
+        if kind not in ("stylesheet", "script") or urlsplit(url).query:
+            return self.request(url)
+        with self.asset_lock:
+            cached = self.assets.get(url)
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+        started = time.monotonic()
+        result = self.request(url)
+        code, headers, body = result
+        flags = {v.strip().lower() for v in headers.get("Cache-Control", "").split(",")}
+        ttl = next((int(v[8:]) for v in flags if re.fullmatch(r"max-age=[0-9]{1,9}", v)), 0)
+        age = headers.get("Age", "0")
+        if (code == 200 and len(body) <= 512000 and {"public","immutable"} <= flags
+                and not {"private","no-store","no-cache"} & {v.split("=")[0] for v in flags}
+                and "Set-Cookie" not in headers and "Vary" not in headers
+                and re.fullmatch("[0-9]{1,9}", age) and ttl > int(age)):
+            with self.asset_lock:
+                if len(self.assets) < 64:
+                    self.assets[url] = (started + min(300, ttl-int(age)), result)
+        return result
+
     def render(self, url, html, selector=""):
         c = self.c
 
@@ -267,7 +297,7 @@ class Client:
                         return r.abort()
                     if q.resource_type not in ("script", "xhr", "fetch", "stylesheet"):
                         return r.abort()
-                    s, h, b = self.request(q.url)
+                    s, h, b = self.asset(q.url, q.resource_type)
                     return r.fulfill(
                         status=s,
                         body=b,
@@ -299,7 +329,7 @@ class Client:
 
 
 def extraction_key(config,manual):
-    payload = ["dom-2",config["分类"],config["区域"],manual]
+    payload = ["dom-3",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 

@@ -43,6 +43,7 @@ async def process(client, db, c, width, log, control, progress, seeds):
         key = extraction_key(c, manual)
         signature = hashlib.sha256(dump([c, key]).encode()).hexdigest()
         saved = db.sql("select raw,dom,data from crawl_stage where url=? and signature=?", url, signature)
+        old = None
         raw = dom = ""
         data = dict(URL=url)
         children = []
@@ -71,9 +72,22 @@ async def process(client, db, c, width, log, control, progress, seeds):
                     data["前次哈希"] = old.get("哈希")
                 save()
             final = data["最终地址"]
+            policy = dump([c["模式"], c["等待CSS"], c.get("类型抓取")])
             if not dom:
-                initial, mode, selector, render, strategy = await stage(
-                    "解析", parsers, prepare, final, raw, c, manual)
+                if (old and old.get("提取签名") == key and old.get("提取字段")
+                        and not old.get("错误") and not old.get("渲染")
+                        and old.get("最终地址") == final and old.get("UA") == c["UA"]
+                        and old.get("哈希") == hashlib.sha256(raw.encode()).hexdigest()
+                        and old.get("策略签名") == policy and old.get("静态决策")):
+                    initial = {k: old[k] for k in old["提取字段"]}
+                    mode, selector, render, strategy = old["静态决策"]
+                    data["解析毫秒"] = 0
+                    data["复用提取"] = True
+                else:
+                    initial, mode, selector, render, strategy = await stage(
+                        "解析", parsers, prepare, final, raw, c, manual)
+                data["策略签名"] = policy
+                data["静态决策"] = [mode, selector, render, strategy]
                 data["抓取策略"] = strategy
                 rule = c.get("类型抓取", {}).get(initial["类型"], {})
                 sample = bulk and mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"])
@@ -88,7 +102,9 @@ async def process(client, db, c, width, log, control, progress, seeds):
                     if dom:
                         save()
             data["渲染"] = bool(dom)
-            data.update(await stage("解析", parsers, extract, final, dom, c, manual) if dom else initial)
+            fields = await stage("解析", parsers, extract, final, dom, c, manual) if dom else initial
+            data["提取字段"] = list(fields)
+            data.update(fields)
             profiles.finish(data)
             data["提取签名"] = key
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()

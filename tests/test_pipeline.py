@@ -47,3 +47,37 @@ class Pipeline(unittest.TestCase):
             data["渲染"] = probe
             profiles.finish(data)
         self.assertEqual(data["待复核区域"], ["规格"])
+
+    def test_incremental(self):
+        with patch.object(Client, "fetch", return_value=(self.url,200,{"ETag":"v1"},self.html.encode())) as get:
+            self.crawl([self.url])
+            self.crawl([self.url], 增量=True)
+            self.assertTrue(self.db.latest()[self.url]["复用提取"])
+            get.return_value = (self.url,304,{},b"")
+            self.crawl([self.url], 增量=True)
+            self.assertTrue(self.db.latest()[self.url]["复用提取"])
+            self.crawl([self.url], 增量=True, 区域={"产品":{"正文":"main"}})
+            self.assertFalse(self.db.latest()[self.url].get("复用提取"))
+
+    def test_limits(self):
+        from snakelens.audit.pacing import Budget
+        b = Budget(4)
+        for _ in range(20):
+            b.observe(200, .2)
+        self.assertEqual(b.width, 4)
+        b.observe(200, 3)
+        self.assertEqual(b.width, 2)
+        for _ in range(4):
+            b.observe(429, .1)
+        with self.assertRaises(ValueError), b.slot():
+            pass
+
+    def test_assets(self):
+        client = Client(DEFAULT)
+        self.addCleanup(client.close)
+        h = {"Cache-Control":"public, immutable, max-age=600"}
+        with patch.object(client, "request", return_value=(200,h,b"ok")) as get:
+            for _ in range(2):
+                client.asset(self.url, "script")
+                client.asset(self.url, "xhr")
+            self.assertEqual(get.call_count, 3)
