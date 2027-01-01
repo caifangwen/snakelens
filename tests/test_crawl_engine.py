@@ -107,6 +107,10 @@ class CrawlEngine(unittest.TestCase):
         self.assertEqual(len(starts), 1)
         self.assertFalse(starts[0].is_connected())
         self.assertEqual(len(connections), 1)
+        pages = list(self.db.latest().values())
+        self.assertEqual(sum(p.get("新建连接", 0) for p in pages), 1)
+        self.assertEqual(sum(p["请求次数"] for p in pages), 3)
+        self.assertTrue(all("响应头等待毫秒" in p and "读取毫秒" in p for p in pages))
         self.assertEqual([p["区域"]["正文"] for p in self.db.latest().values()], ["ready", "ready"])
 
     def test_product_specs_from_summary_not_packaging(self):
@@ -166,3 +170,10 @@ class CrawlEngine(unittest.TestCase):
             self.client.request(self.url)
         self.assertEqual(sleeps, [1,4])
         self.assertEqual(self.client.last[origin], 15)
+
+    def test_mixed_dns_response_is_never_cached(self):
+        answers = [(0,0,0,"",(ip,443)) for ip in ("8.8.8.8", "127.0.0.1")]
+        with patch("snakelens.audit.crawl.socket.getaddrinfo", return_value=answers):
+            with self.assertRaisesRegex(ValueError,"地址受限"):
+                self.client.request(self.url)
+        self.assertFalse(self.client.addresses)

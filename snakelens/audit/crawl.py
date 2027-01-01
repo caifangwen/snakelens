@@ -7,6 +7,7 @@ from bs4 import UnicodeDammit
 from snakelens.audit.analysis import BUSY_CONTENT, extract
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
+from snakelens.audit import network
 from snakelens.audit.render_pool import RenderPool
 from collections import defaultdict
 from contextlib import nullcontext
@@ -102,6 +103,7 @@ class Client:
         self.policies = defaultdict(Lock)
         self.browsers = RenderPool()
         self.pools = {}
+        self.addresses = {}
         self.pool_lock = Lock()
 
     def close(self):
@@ -122,6 +124,7 @@ class Client:
                 )
             else:
                 pool = urllib3.HTTPConnectionPool(ip, u.port or 80, maxsize=8)
+            pool.ConnectionCls = network.HTTPS if u.scheme == "https" else network.HTTP
             if len(self.pools) >= 32:
                 return pool, False
             self.pools[key] = pool
@@ -148,15 +151,24 @@ class Client:
         u = urlsplit(clean(url))
         host = u.hostname
         origin = u.scheme + "://" + u.netloc
-        ips = [
-            ipaddress.ip_address(a[4][0])
-            for a in socket.getaddrinfo(host, u.port or 80, type=socket.SOCK_STREAM)
-        ]
-        for ip in ips:
-            if (not ip.is_global or ip.is_multicast) and not (
-                c["允许本机"] and ip.is_loopback
-            ):
-                raise ValueError("地址受限")
+        with self.pool_lock:
+            expires, ip = self.addresses.get(origin, (0, None))
+        if ip is None or expires <= time.monotonic():
+            with network.timed("DNS毫秒"):
+                port = u.port or (443 if u.scheme == "https" else 80)
+                ips = [ipaddress.ip_address(a[4][0]) for a in
+                       socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+            for addr in ips:
+                if (not addr.is_global or addr.is_multicast) and not (
+                    c["允许本机"] and addr.is_loopback
+                ):
+                    raise ValueError("地址受限")
+            ip = str(next((i for i in ips if i.version == 4), ips[0]))
+            with self.pool_lock:
+                if len(self.addresses) < 32 or origin in self.addresses:
+                    self.addresses[origin] = time.monotonic()+30, ip
+        else:
+            network.add("DNS复用")
         if not robots:
             self.ensure_policy(url)
         delay = c["间隔"]
@@ -170,7 +182,10 @@ class Client:
             )
         if delay > 120:
             raise ValueError("站点规定的抓取间隔超过 120 秒，已跳过")
+        queued = time.perf_counter()
         with self.budgets[origin].slot() as status:
+            network.add("并发排队毫秒", (time.perf_counter()-queued)*1000)
+            paced = time.perf_counter()
             while True:
                 with self.gates[origin]:
                     now = time.monotonic()
@@ -183,7 +198,8 @@ class Client:
                         raise OriginPaused("站点限流，请稍后重试")
                 # Let in-flight responses publish Retry-After before we wake.
                 time.sleep(ready - now)
-            ip = str(next((i for i in ips if i.version == 4), ips[0]))
+            network.add("限速等待毫秒", (time.perf_counter()-paced)*1000)
+            network.add("请求次数")
             pool, shared = self.pool_for(u, ip)
             with nullcontext() if shared else pool:
                 started = time.monotonic()
@@ -202,7 +218,8 @@ class Client:
                     preload_content=False,
                 )
                 try:
-                    b = r.read(8000001)
+                    with network.timed("读取毫秒"):
+                        b = r.read(8000001)
                     from snakelens.core.resources import downloaded
                     downloaded(len(b))
                     if len(b) > 8000000:
@@ -237,6 +254,9 @@ class Client:
                     if n == self.c["重试"] or (s < 500 and s not in (408, 429)):
                         break
                 except (OSError, urllib3.exceptions.HTTPError):
+                    origin = urlsplit(url)
+                    with self.pool_lock:
+                        self.addresses.pop(origin.scheme + "://" + origin.netloc, None)
                     if n == self.c["重试"]:
                         raise
                 time.sleep(min(4, 0.5 * 2 ** min(n, 3)))
@@ -426,7 +446,11 @@ def download(client, db, c, url, data):
                     if previous.get(src)
                 }
     t = time.monotonic()
-    final, s, h, b = client.fetch(url, headers)
+    token = network.current.set(data)
+    try:
+        final, s, h, b = client.fetch(url, headers)
+    finally:
+        network.current.reset(token)
     data.update(响应状态=s, UA=c["UA"])
     if s == 304 and headers and final == url:
         raw = old[0][0]
