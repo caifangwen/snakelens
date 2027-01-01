@@ -42,7 +42,8 @@ with tempfile.TemporaryDirectory() as d:
     assert len(graph.nodes) > 0
     graph.tabs.setCurrentIndex(1)
     graph.jump(next(iter(graph.nodes)))
-    assert graph.tabs.currentIndex() == 0
+    assert graph.current in graph.items
+    assert graph.model.rowCount() == len(graph.tree.incoming[graph.current])
     assert graph.grab().scaledToWidth(760).save("build/graph.png")
     graph.close()
     from tests.test_audits import Audits, a as item, home, b
@@ -58,7 +59,22 @@ with tempfile.TemporaryDirectory() as d:
         graph.setAttribute(Qt.WA_DontShowOnScreen, True)
         graph.show()
         a.processEvents()
-        assert len(graph.scene.items()) == 11
+        assert graph.tree.path(b) == [home,item,b]
+        assert graph.current == item
+        assert graph.model.rows[0]["目标"] == b
+        graph.toggle(item)
+        assert b not in graph.items
+        graph.jump(b)
+        graph.tabs.setCurrentIndex(1)
+        assert graph.model.rows[0]["URL"] == item
+        graph.tabs.setCurrentIndex(2)
+        graph.filter.setText("Details")
+        graph.reload()
+        assert graph.model.rowCount() == 1
+        graph.mode.setCurrentIndex(1)
+        assert graph.tree.path(b) == [home,item,b]
+        graph.up()
+        assert graph.current == item
         assert graph.grab().scaledToWidth(760).save("build/graph-links.png")
         graph.close()
     finally:

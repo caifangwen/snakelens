@@ -9,17 +9,21 @@ from collections import Counter
 
 from snakelens.audit.crawl import download, prepare, usable_static, extraction_key
 from snakelens.audit.analysis import extract
+from snakelens.audit.pacing import OriginPaused
 from snakelens.audit.discovery import discover, eligible
 from snakelens.core.resources import completed as count_page
 from snakelens.storage.store import compact, dump
 
 
-async def process(client, db, c, width, log, control, progress, seeds):
+async def process(client, db, c, width, log, control, progress, seeds, single=None):
     from snakelens.audit.quality import Profiles
     profiles = Profiles()
     loop = asyncio.get_running_loop()
-    db.prepare_queue()
-    counts = dict(db.sql("select state,count(*) from queue group by state"))
+    if single:
+        counts = {"等待":1}
+    else:
+        db.prepare_queue()
+        counts = dict(db.sql("select state,count(*) from queue group by state"))
     waiting = counts.get("等待", 0)
     errors = counts.get("失败", 0)
     limit = c["上限"]
@@ -28,6 +32,7 @@ async def process(client, db, c, width, log, control, progress, seeds):
     manual_pages = db.get("人工", {})
     previous_event = None
     stopping = False
+    next_check = 0
 
     def notify():
         nonlocal previous_event
@@ -41,13 +46,18 @@ async def process(client, db, c, width, log, control, progress, seeds):
         start = time.monotonic()
         manual = manual_pages.get(url, {})
         key = extraction_key(c, manual)
-        signature = hashlib.sha256(dump([c, key]).encode()).hexdigest()
-        saved = db.sql("select raw,dom,data from crawl_stage where url=? and signature=?", url, signature)
+        options = {k:c.get(k) for k in ("UA","模式","等待CSS","等待毫秒","移动","类型抓取",
+                                        "站点","单站","允许本机","增量")}
+        signature = hashlib.sha256(dump([options, key]).encode()).hexdigest()
+        saved = None if single else db.sql("select raw,dom,data from crawl_stage where url=? and signature=?", url, signature)
+        old = None
         raw = dom = ""
         data = dict(URL=url)
         children = []
 
         def save():
+            if single:
+                return
             db.sql("replace into crawl_stage values(?,?,?,?,?)", url, signature,
                    compact(raw), compact(dom), dump(data))
 
@@ -71,9 +81,22 @@ async def process(client, db, c, width, log, control, progress, seeds):
                     data["前次哈希"] = old.get("哈希")
                 save()
             final = data["最终地址"]
+            policy = dump([c["模式"], c["等待CSS"], c.get("类型抓取")])
             if not dom:
-                initial, mode, selector, render, strategy = await stage(
-                    "解析", parsers, prepare, final, raw, c, manual)
+                if (old and old.get("提取签名") == key and old.get("提取字段")
+                        and not old.get("错误") and not old.get("渲染")
+                        and old.get("最终地址") == final and old.get("UA") == c["UA"]
+                        and old.get("哈希") == hashlib.sha256(raw.encode()).hexdigest()
+                        and old.get("策略签名") == policy and old.get("静态决策")):
+                    initial = {k: old[k] for k in old["提取字段"]}
+                    mode, selector, render, strategy = old["静态决策"]
+                    data["解析毫秒"] = 0
+                    data["复用提取"] = True
+                else:
+                    initial, mode, selector, render, strategy = await stage(
+                        "解析", parsers, prepare, final, raw, c, manual)
+                data["策略签名"] = policy
+                data["静态决策"] = [mode, selector, render, strategy]
                 data["抓取策略"] = strategy
                 rule = c.get("类型抓取", {}).get(initial["类型"], {})
                 sample = bulk and mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"])
@@ -88,18 +111,26 @@ async def process(client, db, c, width, log, control, progress, seeds):
                     if dom:
                         save()
             data["渲染"] = bool(dom)
-            data.update(await stage("解析", parsers, extract, final, dom, c, manual) if dom else initial)
+            fields = await stage("解析", parsers, extract, final, dom, c, manual) if dom else initial
+            data["提取字段"] = list(fields)
+            data.update(fields)
             profiles.finish(data)
             data["提取签名"] = key
             data["哈希"] = hashlib.sha256((dom or raw).encode()).hexdigest()
             if data.get("前次哈希"):
                 data["内容变化"] = data["哈希"] != data["前次哈希"]
-            if depth < c.get("类型抓取", {}).get(data["类型"], {}).get("深度", c["深度"]):
+            if not single and depth < c.get("类型抓取", {}).get(data["类型"], {}).get("深度", c["深度"]):
                 targets = dict.fromkeys(link["目标"] for link in data["链接"] if link["内部"])
                 children = [(x, depth+1) for x in targets if eligible(x, c)]
             if seeds and url == seeds[0]:
+                if saved:
+                    # A resumed client has no in-memory robots policy.
+                    await stage("发现", http, client.ensure_policy, final)
                 maps = await stage("发现", http, discover, client, final, seeds, control, log)
                 children[:0] = maps
+        except OriginPaused as exc:
+            log(str(exc))
+            return None
         except Exception as exc:
             import sqlite3
             from concurrent.futures import BrokenExecutor
@@ -118,12 +149,14 @@ async def process(client, db, c, width, log, control, progress, seeds):
         pool = ProcessPoolExecutor(2, mp_context=multiprocessing.get_context("spawn"))
     else:
         pool = ThreadPoolExecutor(2)
-    with pool as parsers, ThreadPoolExecutor(width) as http, ThreadPoolExecutor(min(2,width)) as browsers:
+    with db.crawl_writer(), pool as parsers, ThreadPoolExecutor(width) as http, ThreadPoolExecutor(min(2,width)) as browsers:
         while completed < limit:
-            stopping = stopping or not control()
-            capacity = min(width+4, limit-completed)
+            if time.monotonic() >= next_check:
+                stopping = stopping or not control()
+                next_check = time.monotonic()+.2
+            capacity = min(width + (4 if completed else 0), limit-completed)
             if len(active) < capacity and not stopping:
-                rows = db.sql("select url,depth from queue where state='等待' order by rowid limit ?",capacity)
+                rows = [(single,0)] if single else db.sql("select url,depth from queue where state='等待' order by rowid limit ?",capacity)
                 for url, depth in rows:
                     if url in phases:
                         continue
@@ -133,11 +166,26 @@ async def process(client, db, c, width, log, control, progress, seeds):
             notify()
             if not active:
                 break
-            done, _ = await asyncio.wait(active, timeout=.3, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(active, timeout=.01, return_when=asyncio.FIRST_COMPLETED)
             if not done:
                 continue
+            deferred = {task for task in done if task.result() is None}
+            if deferred:
+                stopping = True
+                for task in deferred:
+                    phases.pop(active.pop(task))
+                done -= deferred
+                notify()
+                if not done:
+                    continue
             batch = [task.result() for task in done]
-            waiting += db.commit_batch(batch) - len(batch)
+            if single:
+                if not control():
+                    return
+                db.save(*batch[0][:4])
+                waiting = 0
+            else:
+                waiting += db.commit_batch(batch) - len(batch)
             for task in done:
                 url = active.pop(task)
                 phases.pop(url)
