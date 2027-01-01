@@ -6,7 +6,7 @@ from html import escape
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtWidgets import *
 from snakelens.audit.profiles import compact_columns
-from snakelens.ui import workbench
+from snakelens.ui import workbench, tool_icons
 from snakelens.core.service import path, projects
 
 MODES = (
@@ -100,10 +100,11 @@ def setup_home(w, body):
         ("备份", lambda: open_selected(w, "备份")),
         ("项目设置", lambda: open_selected(w, "设置")),
         ("跨站对比", lambda: open_selected(w, "对比")),
-        ("＋ 新建项目", w.new),
+        ("新建项目", w.new),
     ]:
         b = button(label, fn)
-        if label.startswith("＋"):
+        if label == "新建项目":
+            tool_icons.decorate(b)
             b.setObjectName("start")
         head.addWidget(b)
     w.home_note = QLabel()
@@ -207,7 +208,7 @@ def first_screen(w, name):
             t.setItem(i, j, QTableWidgetItem("" if v is None else str(v)))
     w.table.hide()
     t.show()
-    w.metrics.setText(
+    w.metrics.show_notice(
         f"{name}    ·    上次审计预览 {len(rows)} 页    ·    正在后台更新全部检测结果"
     )
     w.guide.hide()
@@ -319,9 +320,11 @@ def plan(w, mode=MODES[0], only=None):
 
 def setup_bar(w, bar, layout):
     w.home_button = button("项目首页", lambda: home(w))
+    tool_icons.decorate(w.home_button)
     bar.addWidget(w.home_button)
-    w.audit_button = button("▶ 启动审计", lambda: plan(w))
+    w.audit_button = button("启动审计", lambda: plan(w))
     w.audit_button.setObjectName("start")
+    tool_icons.decorate(w.audit_button)
     bar.addWidget(w.audit_button)
     menu = QMenu(w)
     for mode in MODES:
@@ -329,11 +332,9 @@ def setup_bar(w, bar, layout):
     w.scope_button = QPushButton("范围")
     w.scope_button.setMenu(menu)
     bar.addWidget(w.scope_button)
-    w.metrics = QLabel()
-    w.metrics.setStyleSheet(
-        "font-weight:600;padding:6px 14px;border-bottom:1px solid #a4aab4"
-    )
-    layout.addWidget(w.metrics)
+    from snakelens.ui.metrics import Metrics
+    w.metrics = Metrics(lambda target: filter_issue(w, target))
+    w.statusBar().addPermanentWidget(w.metrics)
     w.problem = ""
     w.last_row = {}
     w.started = 0
@@ -479,9 +480,10 @@ def filter_issue(w, label):
 def refresh(w):
     rows = w.data.get("最新页面布局", w.data.get("页面布局", []))
     n, kw, done, cov, avg, stamp, todo = summary(rows)
-    w.metrics.setText(
-        f"全站    URL  {n:,}        已检测  {done:,}        关键词  {kw:,}        覆盖率  {cov or '—'}        SEO 均分  {avg or '—'}        待优化  {todo:,}"
-    )
+    if "实测概览" in w.data and not w.data.get("页面清单"):
+        w.metrics.show_notice("历史实测项目 · 请查看实测概览，抓取新快照后显示当前指标")
+    else:
+        w.metrics.refresh((n, done, kw, cov, avg, todo, len(w.data.get("我的待办", []))))
     w.stats.clear()
 
     def item(name, val="", key=None):

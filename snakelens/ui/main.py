@@ -5,7 +5,7 @@ from PySide6.QtCore import *
 from PySide6.QtGui import *
 from snakelens.ui.desktop_service import desktop, projects, path, root, DB, export, fmt
 from snakelens.ui import workbench,workspace
-from snakelens.ui import page_panel
+from snakelens.ui import page_panel, tool_icons
 from snakelens.storage.files import fields
 from snakelens.ui.dashboard import Overview
 from snakelens.ui.graph_view import Graph
@@ -35,6 +35,14 @@ class Work(QThread):
 
 
 class Grid(QAbstractTableModel):
+    task_colors = {
+        "待复检": ("#994700", "#FFC16A"),
+        "处理中": ("#145BA5", "#86C2FF"),
+        "已完成": ("#146D54", "#76D3B6"),
+        "已验证": ("#146D54", "#76D3B6"),
+        "已忽略": ("#646B75", "#AFB8C4"),
+    }
+
     def __init__(self, rows):
         super().__init__()
         self.rows = rows
@@ -58,6 +66,13 @@ class Grid(QAbstractTableModel):
             return i + 1
 
     def data(self, i, role):
+        if (i.isValid() and role in (Qt.TextAlignmentRole, Qt.ForegroundRole)
+                and self.keys[i.column()] == "状态" and "任务ID" in self.keys):
+            if role == Qt.TextAlignmentRole:
+                return Qt.AlignCenter
+            colors = self.task_colors.get(self.rows[i.row()].get("状态"))
+            if colors:
+                return QColor(colors[1 if getattr(self, "dark", False) else 0])
         if i.isValid() and role == Qt.UserRole:
             v = self.rows[i.row()].get(self.keys[i.column()])
             return v if isinstance(v, (int, float)) else fmt(v)
@@ -167,8 +182,8 @@ class Window(QMainWindow):
         toolbar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout.addWidget(toolbar)
         bar = QHBoxLayout(toolbar)
-        bar.setContentsMargins(12, 9, 12, 9)
-        bar.setSpacing(5)
+        bar.setContentsMargins(9, 5, 9, 5)
+        bar.setSpacing(4)
         logo = QLabel()
         logo.setPixmap(icon.pixmap(30, 30))
         logo.setToolTip("SnakeLens · See Deeper. Rank Smarter. · Frida")
@@ -207,9 +222,9 @@ class Window(QMainWindow):
             self.buttons[label] = b
             b.clicked.connect(fn)
             bar.addWidget(b)
-            if label == "开始抓取":
-                b.setObjectName("start")
-                b.setText("▶  开始抓取")
+            tool_icons.decorate(b)
+        for control in toolbar.findChildren(QPushButton) + [self.project, self.url]:
+            control.setFixedHeight(26)
         for group, items in [
             (
                 "项目",
@@ -362,6 +377,10 @@ class Window(QMainWindow):
         filters.addWidget(self.groups_button)
         filters.addStretch()
         workspace.setup_views(self,box,filters,self.right)
+        for i in range(filters.count()):
+            control = filters.itemAt(i).widget()
+            if isinstance(control, QPushButton):
+                control.setProperty("filterTool", True)
         self.find.setClearButtonEnabled(True)
         QShortcut(QKeySequence.Find, self, activated=self.find.setFocus)
         self.find.setMaximumWidth(340)
@@ -534,7 +553,7 @@ class Window(QMainWindow):
         self.scope_urls=None
         self.profile=""
         self.problem=""
-        self.metrics.setText("正在读取本地快照…")
+        self.metrics.show_notice("正在读取本地快照…")
         self.bottom.setCurrentWidget(self.log)
         self.log.clear()
         self.stats.clear()
@@ -565,6 +584,7 @@ class Window(QMainWindow):
             button.setEnabled(running if key in ("暂停", "停止") else not running)
         for control in (self.audit_button,self.scope_button,self.home_button,self.type_settings,self.groups_button):control.setEnabled(not running)
         self.buttons["暂停"].setText("暂停")
+        tool_icons.decorate(self.buttons["暂停"])
         self.progress.setRange(0, 0 if running else 1)
         self.progress.setTextVisible(running)
         if not running:
@@ -875,6 +895,7 @@ class Window(QMainWindow):
             )
 
     def display(self, name):
+        action_view = name in ("概览", "我的待办", "优化任务", "搜索机会", "快照变化")
         self.heading.setToolTip("")
         scope=workspace.action_tabs(self,name)
         self.scope_urls=None
@@ -955,8 +976,10 @@ class Window(QMainWindow):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
         if self.grid.keys:
+            widths = {"状态": 70, "下一步": 120, "URL": 250, "时间": 175,
+                      "旧值": 190, "新值": 190, "建议": 440, "问题": 205} if action_view else {}
             for j, k in enumerate(self.grid.keys):
-                self.table.setColumnWidth(j, workbench.width(k))
+                self.table.setColumnWidth(j, widths.get(k, workbench.width(k)))
             if name == "概览" and len(self.grid.keys) == 2:
                 self.table.setColumnWidth(0, 240)
                 header.setSectionResizeMode(1, QHeaderView.Stretch)
@@ -1160,6 +1183,7 @@ class Window(QMainWindow):
             g = self.worker.gate
             g.clear() if g.is_set() else g.set()
             self.buttons["暂停"].setText("暂停" if g.is_set() else "继续")
+            tool_icons.decorate(self.buttons["暂停"])
 
     def stop(self):
         if self.busy:
