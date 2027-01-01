@@ -4,7 +4,8 @@ from urllib.robotparser import RobotFileParser
 import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
-from snakelens.audit.analysis import BUSY_CONTENT, extract
+from snakelens.audit.analysis import extract
+from snakelens.audit.readiness import settle, track
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from snakelens.audit import network
@@ -336,6 +337,7 @@ class Client:
             page.route("**/*", route)
             page.route_web_socket("**/*", lambda ws: ws.close())
             page.set_default_timeout(c["超时"] * 1000)
+            pending = track(page, url)
             page.goto(url, wait_until="domcontentloaded")
             if c["等待CSS"] and selector == c["等待CSS"]:
                 page.wait_for_selector(selector)
@@ -349,22 +351,14 @@ class Client:
                         page.wait_for_selector(selector, state="attached", timeout=2500)
                 except RenderTimeout:
                     pass
-            page.wait_for_timeout(c["等待毫秒"])
-            # A matching heading or container may still be a loading shell.
-            remaining = min(2500, int((deadline - time.monotonic()) * 1000))
-            if remaining > 0 and page.locator(BUSY_CONTENT).count():
-                from playwright.sync_api import TimeoutError as RenderTimeout
-                try:
-                    page.locator(BUSY_CONTENT).first.wait_for(state="detached", timeout=remaining)
-                except RenderTimeout:
-                    pass  # Extraction records unresolved busy regions for review.
+            settle(page, pending, deadline, c["等待毫秒"])
             return page.content()
 
         return self.browsers.render(capture, c)
 
 
 def extraction_key(config,manual):
-    payload = ["dom-5",config["分类"],config["区域"],manual]
+    payload = ["dom-6",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 

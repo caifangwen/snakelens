@@ -177,3 +177,15 @@ class CrawlEngine(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"地址受限"):
                 self.client.request(self.url)
         self.assertFalse(self.client.addresses)
+
+    def test_two_step_skeleton(self):
+        html = ('<main><h1>Catalog</h1><div class="skeleton">' + 'Loading '*35 +
+                '</div></main><script>const box=document.querySelector(".skeleton");'
+                'setTimeout(()=>{box.className="loaded";box.textContent="First";'
+                'setTimeout(()=>box.textContent="Final description",120)},400)</script>')
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},html.encode())):
+            run(self.db, [self.url], dict(DEFAULT, 模式="自动", 等待毫秒=0),
+                lambda _:None, lambda:True)
+        page = self.db.latest()[self.url]
+        self.assertIn("Final description", page["区域"]["正文"])
+        self.assertFalse(page["正文加载中"])
