@@ -96,3 +96,25 @@ class Pipeline(unittest.TestCase):
             self.assertNotIn("Support", p["净正文"])
             self.assertIn("Unique copy", p["净正文"])
             self.assertTrue(p["链接"])
+
+    def test_local_queries(self):
+        from snakelens.core.service import execute, Input
+        from snakelens.audit.crawl_metrics import ACTIONS
+        with patch.object(Client,"fetch",return_value=(self.url,200,{},self.html.encode())):
+            self.crawl([self.url])
+        with patch("snakelens.core.service.path",return_value=self.db.path), \
+             patch.object(Client, "fetch", side_effect=AssertionError("network")) as fetch:
+            for action in ACTIONS:
+                result = execute("crawl "+action, Input(cache_only=True))
+                self.assertEqual(result.summary, {"total":1}, result.errors)
+            fetch.assert_not_called()
+
+    def test_throttle_resume(self):
+        from snakelens.audit.pacing import OriginPaused
+        with patch.object(Client, "fetch", side_effect=OriginPaused("pause")):
+            self.crawl([self.url])
+        self.assertEqual(self.db.sql("select state from queue"), [("等待",)])
+        self.assertFalse(self.db.latest())
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},self.html.encode())):
+            self.crawl([])
+        self.assertEqual(self.db.sql("select state from queue"), [("完成",)])

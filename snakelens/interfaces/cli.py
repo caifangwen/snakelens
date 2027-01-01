@@ -23,7 +23,7 @@ GROUPS = dict(
     recommend="list",
     indexability="list",
     project="list create summary",
-    crawl="page website sitemap resume",
+    crawl="page website sitemap resume benchmark diagnose quality stats templates",
     page="list context",
     classify="list",
     extract="list",
@@ -228,7 +228,7 @@ def factory(cmd):
         enabled |= {"url", "page_type", "prefix"}
     if base == "project" and verb == "create":
         enabled.add("url")
-    if base == "crawl" or cmd == "audit page":
+    if (base == "crawl" and verb in ("page","website","sitemap","resume")) or cmd == "audit page":
         enabled |= {"render", "timeout", "verbose", "max_pages"}
         if base == "crawl":
             enabled |= {"urls_file", "depth", "incremental", "concurrency"}

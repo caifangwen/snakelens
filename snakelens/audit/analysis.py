@@ -79,7 +79,7 @@ def extract(url, html, c, manual):
     from snakelens.audit.crawl import clean
 
     s = BeautifulSoup(html, "lxml")
-    sel = Selector(text=html)
+    sel = None
 
     def txt(t):
         return t.get_text(" ", strip=True) if t else ""
@@ -93,7 +93,8 @@ def extract(url, html, c, manual):
     from collections import defaultdict
     index = defaultdict(list)
     rank = {}
-    for pos, tag in enumerate(s.find_all(True)):
+    tags = s.find_all(True)
+    for pos, tag in enumerate(tags):
         rank[id(tag)] = pos
         index[tag.name].append(tag)
         for name in tag.get("class", ()):
@@ -183,12 +184,14 @@ def extract(url, html, c, manual):
         Title=txt(s.title),
         Meta=attr("meta[name=description]"),
         Schema=schema,
-        ALT="\n".join(i.get("alt", "") for i in s.select("img")),
+        ALT="\n".join(i.get("alt", "") for i in index["img"]),
         URL=unquote(path),
     )
     base = urljoin(url, attr("base[href]", "href") or url)
     links = []
-    for t in s.select("a[href]"):
+    for t in index["a"]:
+        if not t.has_attr("href"):
+            continue
         try:
             x = clean(urljoin(base, t["href"]))
         except ValueError:
@@ -230,6 +233,8 @@ def extract(url, html, c, manual):
         **c["区域"].get(kind, {}),
     }
     for k, css in {**AREAS, **custom}.items():
+        if css.startswith("xpath:") and sel is None:
+            sel = Selector(text=html)
         a[k] = (
             "\n".join(x.xpath("string(.)").get() for x in sel.xpath(css[6:]))
             if css.startswith("xpath:")
@@ -241,20 +246,36 @@ def extract(url, html, c, manual):
             txt(el) for el in s.select("main a,main button,main .w-btn,main [role=button]")
             if re.search(r"(?i)inquir|quotation|get a quote|add to cart|request pricing", txt(el))
         ))
+    # Limit selector evaluation to candidates, preserving document order and
+    # nested hidden text semantics before detaching any subtree.
+    import soupsieve
+    hidden = soupsieve.compile('[hidden],[aria-hidden=true],[style*="display:none"],[style*="display: none"]')
+    discard = {"script","style","noscript","nav","footer","aside","button"}
+    classes = {"cookie-banner","related","recommendations","cta","contact-info",
+               "breadcrumb","woocommerce-breadcrumb","w-breadcrumbs","g-breadcrumbs"}
+    hidden_ids = set()
+    hidden_text = []
+    remove = []
+    for tag in tags:
+        attrs = tag.attrs
+        invisible = (("hidden" in attrs or "aria-hidden" in attrs or "style" in attrs)
+                     and hidden.match(tag))
+        if invisible:
+            if not any(id(parent) in hidden_ids for parent in tag.parents):
+                hidden_text.append(txt(tag))
+            hidden_ids.add(id(tag))
+        if (invisible or tag.name in discard or (tag.name == "header" and tag.parent.name == "body")
+                or not classes.isdisjoint(attrs.get("class", ())) or attrs.get("aria-label") == "Breadcrumb"):
+            remove.append(tag)
+    a["隐藏"] = "\n".join(hidden_text)
     rank.clear()
     index.clear()
-    hidden = (
-        '[hidden],[aria-hidden=true],[style*="display:none"],[style*="display: none"]'
-    )
-    a["隐藏"] = gather(s, hidden)
-    for x in s.select(
-        hidden
-        + ",script,style,noscript,nav,footer,aside,body>header,.cookie-banner,.related,.recommendations,.cta,button,.contact-info,.breadcrumb,.woocommerce-breadcrumb,.w-breadcrumbs,.g-breadcrumbs,[aria-label=Breadcrumb]"
-    ):
-        x.extract()
+    for tag in remove:
+        tag.extract()
+    del tags, remove
     main = s.select_one("main,[role=main],#main,article,.entry-content") or s.body or s
     if "ALT" not in custom:
-        a["ALT"] = "\n".join(i.get("alt","") for i in main.select("img"))
+        a["ALT"] = "\n".join(i.get("alt","") for i in main.find_all("img"))
     if "规格" not in custom:
         a["规格"] = "\n".join(txt(node) for node in main.select(AREAS["规格"])
                                 if not node.find_parent("form") and not node.select_one("input,textarea"))
@@ -320,7 +341,7 @@ def extract(url, html, c, manual):
     from snakelens.audit.boilerplate import candidate
     candidates = []
     blocks = []
-    for el in main.select("h1,h2,h3,h4,h5,h6,p,li,td,th,dt,dd,figcaption,summary"):
+    for el in main.find_all("h1 h2 h3 h4 h5 h6 p li td th dt dd figcaption summary".split()):
         if el.find(
             [
                 "h1",

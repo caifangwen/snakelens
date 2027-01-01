@@ -9,6 +9,7 @@ from collections import Counter
 
 from snakelens.audit.crawl import download, prepare, usable_static, extraction_key
 from snakelens.audit.analysis import extract
+from snakelens.audit.pacing import OriginPaused
 from snakelens.audit.discovery import discover, eligible
 from snakelens.core.resources import completed as count_page
 from snakelens.storage.store import compact, dump
@@ -28,6 +29,7 @@ async def process(client, db, c, width, log, control, progress, seeds):
     manual_pages = db.get("人工", {})
     previous_event = None
     stopping = False
+    next_check = 0
 
     def notify():
         nonlocal previous_event
@@ -41,7 +43,9 @@ async def process(client, db, c, width, log, control, progress, seeds):
         start = time.monotonic()
         manual = manual_pages.get(url, {})
         key = extraction_key(c, manual)
-        signature = hashlib.sha256(dump([c, key]).encode()).hexdigest()
+        options = {k:c.get(k) for k in ("UA","模式","等待CSS","等待毫秒","移动","类型抓取",
+                                        "站点","单站","允许本机","增量")}
+        signature = hashlib.sha256(dump([options, key]).encode()).hexdigest()
         saved = db.sql("select raw,dom,data from crawl_stage where url=? and signature=?", url, signature)
         old = None
         raw = dom = ""
@@ -114,8 +118,14 @@ async def process(client, db, c, width, log, control, progress, seeds):
                 targets = dict.fromkeys(link["目标"] for link in data["链接"] if link["内部"])
                 children = [(x, depth+1) for x in targets if eligible(x, c)]
             if seeds and url == seeds[0]:
+                if saved:
+                    # A resumed client has no in-memory robots policy.
+                    await stage("发现", http, client.ensure_policy, final)
                 maps = await stage("发现", http, discover, client, final, seeds, control, log)
                 children[:0] = maps
+        except OriginPaused as exc:
+            log(str(exc))
+            return None
         except Exception as exc:
             import sqlite3
             from concurrent.futures import BrokenExecutor
@@ -134,10 +144,12 @@ async def process(client, db, c, width, log, control, progress, seeds):
         pool = ProcessPoolExecutor(2, mp_context=multiprocessing.get_context("spawn"))
     else:
         pool = ThreadPoolExecutor(2)
-    with pool as parsers, ThreadPoolExecutor(width) as http, ThreadPoolExecutor(min(2,width)) as browsers:
+    with db.crawl_writer(), pool as parsers, ThreadPoolExecutor(width) as http, ThreadPoolExecutor(min(2,width)) as browsers:
         while completed < limit:
-            stopping = stopping or not control()
-            capacity = min(width+4, limit-completed)
+            if time.monotonic() >= next_check:
+                stopping = stopping or not control()
+                next_check = time.monotonic()+.2
+            capacity = min(width + (4 if completed else 0), limit-completed)
             if len(active) < capacity and not stopping:
                 rows = db.sql("select url,depth from queue where state='等待' order by rowid limit ?",capacity)
                 for url, depth in rows:
@@ -149,9 +161,18 @@ async def process(client, db, c, width, log, control, progress, seeds):
             notify()
             if not active:
                 break
-            done, _ = await asyncio.wait(active, timeout=.3, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(active, timeout=.01, return_when=asyncio.FIRST_COMPLETED)
             if not done:
                 continue
+            deferred = {task for task in done if task.result() is None}
+            if deferred:
+                stopping = True
+                for task in deferred:
+                    phases.pop(active.pop(task))
+                done -= deferred
+                notify()
+                if not done:
+                    continue
             batch = [task.result() for task in done]
             waiting += db.commit_batch(batch) - len(batch)
             for task in done:

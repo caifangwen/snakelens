@@ -198,6 +198,9 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             if base not in VIEWS:
                 return r.fail(2, "未知命令")
             urls = [clean(x) for x in ([q.url] if q.url else []) + q.urls]
+            from snakelens.audit.crawl_metrics import ACTIONS, summarize
+            if base == "crawl" and action in ACTIONS:
+                return paginate(r, summarize(db, action, set(urls), q), q)
             if cmd == "page context" and not q.url:
                 raise ValueError("需要 --url")
             if action == "import":

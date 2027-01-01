@@ -2,7 +2,10 @@ from mcp.server.fastmcp import FastMCP
 from snakelens.core.service import execute, Input, Result, root, path, DB, jobs
 from uuid import uuid4
 
+from snakelens.audit.crawl_metrics import ACTIONS
+
 TOOLS = {
+    **{"get_crawl_"+name:"crawl "+name for name in ACTIONS},
     "compare_sites": "compare sites",
     "get_score_breakdown": "breakdown list",
     "near_duplicate_pages": "near list",
@@ -173,6 +176,7 @@ def server(read_only=False):
             max_pages: int = 20,
             concurrency: int = 2,
             incremental: bool = False,
+            render: str = "static",
         ) -> Result:
             return execute(
                 cmd,
@@ -184,7 +188,7 @@ def server(read_only=False):
                     concurrency=min(concurrency, 4),
                     force_refresh=not incremental,
                     incremental=incremental,
-                    render="static",
+                    render=render,
                 ),
             )
 
@@ -207,7 +211,7 @@ def server(read_only=False):
         def create(project: str, url: str = "") -> Result:
             return execute(cmd, Input(project=project, url=url))
 
-        if cmd.startswith("crawl"):
+        if cmd in ("crawl page","crawl website"):
             return crawl
         if cmd.startswith("jobs") and cmd != "jobs list":
             return job
@@ -236,7 +240,7 @@ def server(read_only=False):
             "job": "需任务 ID。",
             "tasks": "将指定 URL 的已检测技术问题、缺失词和缺口追加为任务。",
             "add": "追加 URL 关键词，不替换。",
-            "crawl": "后台静态抓取，最多50页。",
+            "crawl": "后台抓取，默认静态，最多50页。",
             "create": "创建项目。",
             "report": "后台生成本地 Excel。",
         }[fn.__name__]

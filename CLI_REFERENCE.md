@@ -9,6 +9,8 @@
 - --async 在独立进程运行，jobs status/result/pause/resume/cancel --job-id 配合同一项目。暂停取消在抓取页之间生效，其他计算阶段可能继续到完成。--async 的结果存于 jobs result。进度包含最近 30 条日志、阶段和处理量。jobs retry --job-id 可重试失败、部分成功或已取消任务。全站任务重试将重新发起抓取。
 - 退出码 0 成功，1 执行失败或严重性门槛，2 参数错误，3 抓取失败，4 项目缺失，5 缓存不可用，6 部分成功，7 取消，8 文件或数据库错误，9 模型不可用，10 授权或权限错误。部分网络或库异常可能落入通用错误。内容问题本身不导致失败。
 ## 抓取、模型和 AI
+- crawl diagnose / quality / stats / templates / benchmark 仅读取项目内每个 URL 的最新快照，可按 --url、--prefix、--page-type 筛选。benchmark 汇总阶段耗时 P50/P95（包含排队），不触发网络请求。跨批次记录不代表同一轮吞吐。旧快照缺失字段不参与分位数。
+- crawl resume 继续等待队列，使用原抓取参数以复用下载和渲染检查点。提取规则变化将重新处理。批量自动模式按模板抽样，显式等待规则优先。
 - crawl page / website / sitemap / resume 可指定 --concurrency 1 至 8。每个站点独立限速，动态浏览器同时最多两个。暂停与停止在当前批次结束后生效。
 - models list 查看状态。models install --model-id multilingual 或 english 会下载、校验并试运行，然后对当前数据目录所有项目生效。models select --model-id custom 可使用自备模型。models disable 停用，保留文件。
 - semantic analyze --url https://example.com/ --keywords "documentation" 仅用已有快照。输出语义分与证据片段，词频单独列出。
@@ -61,6 +63,11 @@ print(client.call("keywords analyze",limit=10).data)
 - snakelens crawl website · 页面清单
 - snakelens crawl sitemap · 页面清单
 - snakelens crawl resume · 页面清单
+- snakelens crawl benchmark · 本地抓取诊断
+- snakelens crawl diagnose · 本地抓取诊断
+- snakelens crawl quality · 本地抓取诊断
+- snakelens crawl stats · 本地抓取诊断
+- snakelens crawl templates · 本地抓取诊断
 - snakelens page list · 页面清单
 - snakelens page context · 页面清单
 - snakelens classify list · 页面清单

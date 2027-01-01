@@ -8,7 +8,6 @@ from snakelens.audit.analysis import extract
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from snakelens.audit.render_pool import RenderPool
-from snakelens.audit.discovery import discover, eligible
 from collections import defaultdict
 from contextlib import nullcontext
 
@@ -128,6 +127,22 @@ class Client:
             self.pools[key] = pool
             return pool, True
 
+    def ensure_policy(self, url):
+        u = urlsplit(clean(url))
+        origin = u.scheme + "://" + u.netloc
+        with self.policies[origin]:
+            if origin not in self.rules:
+                status, h, b = self.request(origin + "/robots.txt", True)
+                if status not in (200, 404, 410):
+                    raise ValueError("robots.txt HTTP " + str(status))
+                rp = RobotFileParser()
+                rp.parse(
+                    b.decode("utf8", "replace").splitlines() if status == 200 else []
+                )
+                self.rules[origin] = rp
+            if not self.rules[origin].can_fetch(self.c["UA"], url):
+                raise ValueError("robots.txt 禁止")
+
     def request(self, url, robots=False, conditional=None):
         c = self.c
         u = urlsplit(clean(url))
@@ -142,18 +157,8 @@ class Client:
                 c["允许本机"] and ip.is_loopback
             ):
                 raise ValueError("地址受限")
-        with self.policies[origin] if not robots else nullcontext():
-            if not robots and origin not in self.rules:
-                status, h, b = self.request(origin + "/robots.txt", True)
-                if status not in (200, 404, 410):
-                    raise ValueError("robots.txt HTTP " + str(status))
-                rp = RobotFileParser()
-                rp.parse(
-                    b.decode("utf8", "replace").splitlines() if status == 200 else []
-                )
-                self.rules[origin] = rp
-            if not robots and not self.rules[origin].can_fetch(c["UA"], url):
-                raise ValueError("robots.txt 禁止")
+        if not robots:
+            self.ensure_policy(url)
         delay = c["间隔"]
         if not robots:
             policy = self.rules[origin]
@@ -173,7 +178,8 @@ class Client:
                     if ready <= now:
                         break
                     if ready - now > 120:
-                        raise ValueError("站点限流，请稍后重试")
+                        from snakelens.audit.pacing import OriginPaused
+                        raise OriginPaused("站点限流，请稍后重试")
                     time.sleep(ready - now)
                 self.last[origin] = time.monotonic()
             ip = str(next((i for i in ips if i.version == 4), ips[0]))
@@ -348,26 +354,34 @@ def run(db, urls, c, log, control, sitemap=False, progress=None):
 
 
 def _run(client, db, urls, c, log, control, sitemap, progress):
+    width = c.get("并发", 1)
+    if type(width) is not int or not 1 <= width <= 8:
+        raise ValueError("并发数必须为 1 至 8 的整数")
+    home = []
     if sitemap:
         urls = list(client.sitemap(clean(urls[0]), set()))
+        if not urls:
+            raise ValueError("站点地图没有可抓取的网址")
     if urls:
         seeds = list(dict.fromkeys(clean(x) for x in urls))
         if c.get("单站"):
             from snakelens.storage.sites import check
-
             check(c["站点"], seeds)
-        db.reset_queue(seeds)
-    width = c.get("并发", 1)
-    if type(width) is not int or not 1 <= width <= 8:
-        raise ValueError("并发数必须为 1 至 8 的整数")
-
-    discover_home = (c.get("发现站点地图") and not sitemap and urls and len(seeds) == 1
-                     and urlsplit(seeds[0]).path == "/" and not urlsplit(seeds[0]).query
-                     and c["上限"] > 1 and c["深度"] > 0)
+        if (c.get("发现站点地图") and not sitemap and len(seeds) == 1
+                and urlsplit(seeds[0]).path == "/" and not urlsplit(seeds[0]).query
+                and c["上限"] > 1 and c["深度"] > 0):
+            home = seeds
+        db.reset_queue(seeds, dict(home=home, depth=c["深度"]))
+    else:
+        stored = db.sql("select value from settings where key='crawl_context'")
+        if stored:
+            context = json.loads(stored[0][0])
+            home = context.get("home", [])
+            c = dict(c, 深度=c["深度"] or context.get("depth", 0), 发现站点地图=bool(home))
     import asyncio
     from snakelens.audit.pipeline import process
 
-    task = process(client, db, c, width, log, control, progress, seeds if discover_home else [])
+    task = process(client, db, c, width, log, control, progress, home)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
