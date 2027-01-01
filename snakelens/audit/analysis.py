@@ -5,6 +5,8 @@ from parsel import Selector
 from snakelens.audit.adv_extract import _extract_content
 from rapidfuzz import fuzz
 
+BUSY_CONTENT = ':is(main,article,[role="main"],#main,.entry-content)[aria-busy="true" i]'
+
 TYPES = dict(
     搜索=r"[?&](s|q)=|/search/",
     分页=r"/page/\d|[?&]page=",
@@ -485,6 +487,7 @@ def extract(url, html, c, manual):
     return dict(
         类型=kind,
         产品链接=product_links,
+        正文加载中=bool("aria-busy" in html.lower() and s.select_one(BUSY_CONTENT)),
         结构=main.name + "." + ".".join(x for x in main.get("class", []) if not re.search(r"\d", x)),
         模板候选=candidates if "正文" not in custom else [],
         段落=blocks if "正文" not in custom else [],

@@ -61,4 +61,4 @@ class Profiles:
                 group["zones"] = zones if group["zones"] is None else group["zones"] & zones
         missing = sorted(set(data["异常缺区"])-set(after["区域"]))
         data["待复核区域"] = missing
-        data["采集质量"] = "待复核" if missing or data.get("静态回退") or not after["正文长度"] else "已采集"
+        data["采集质量"] = "待复核" if missing or data.get("正文加载中") or data.get("静态回退") or not after["正文长度"] else "已采集"

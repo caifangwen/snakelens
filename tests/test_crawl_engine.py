@@ -121,3 +121,48 @@ class CrawlEngine(unittest.TestCase):
                          "Material: Resin\nType: Box")
         custom = dict(DEFAULT, 区域={"产品": {"规格": ".manual"}})
         self.assertFalse(extract(url, html, custom, {})["区域"].get("规格"))
+
+    def test_busy_main_with_title_and_placeholder(self):
+        html = ('<main aria-busy="true"><h1>Catalog</h1><p>' + 'Loading '*30 +
+                '</p></main><script>setTimeout(()=>{const m=document.querySelector("main");'
+                'm.querySelector("p").textContent="Complete catalog";'
+                'm.setAttribute("aria-busy","false")},350)</script>')
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},html.encode())):
+            run(self.db, [self.url], dict(DEFAULT, 模式="自动", 等待毫秒=0),
+                lambda _:None, lambda:True)
+        page = self.db.latest()[self.url]
+        self.assertIn("Complete catalog", page["区域"]["正文"])
+        self.assertEqual(page["采集质量"], "已采集")
+
+    def test_unfinished_main_needs_review(self):
+        html = '<main aria-busy="true"><h1>Catalog</h1><p>Loading</p></main>'
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},html.encode())):
+            run(self.db, [self.url], DEFAULT, lambda _:None, lambda:True)
+        self.assertEqual(self.db.latest()[self.url]["采集质量"], "待复核")
+
+    def test_retry_after_while_waiting_for_interval(self):
+        from unittest.mock import MagicMock
+        origin = "https://example.org"
+        policy = RobotFileParser()
+        policy.parse(["User-agent: *", "Allow: /"])
+        self.client.rules[origin] = policy
+        self.client.last[origin] = 10
+        clock = [10]
+        sleeps = []
+
+        def sleep(seconds):
+            self.assertFalse(self.client.gates[origin].locked())
+            sleeps.append(seconds)
+            self.client.cooldown[origin] = 15
+            clock[0] += seconds
+
+        pool = MagicMock()
+        pool.urlopen.return_value.status = 200
+        pool.urlopen.return_value.read.return_value = b"ok"
+        with patch.object(self.client, "pool_for", return_value=(pool,True)), \
+             patch("snakelens.audit.crawl.socket.getaddrinfo", return_value=[(0,0,0,"",("8.8.8.8",443))]), \
+             patch("snakelens.audit.crawl.time.monotonic", side_effect=lambda:clock[0]), \
+             patch("snakelens.audit.crawl.time.sleep", side_effect=sleep):
+            self.client.request(self.url)
+        self.assertEqual(sleeps, [1,4])
+        self.assertEqual(self.client.last[origin], 15)

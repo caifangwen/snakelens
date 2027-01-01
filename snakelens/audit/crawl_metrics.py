@@ -11,7 +11,7 @@ ACTIONS = ("benchmark", "diagnose", "quality", "stats", "templates")
 def summarize(db, action, urls, q):
     rows = []
     groups = defaultdict(list)
-    fields = "URL HTTP 响应状态 错误 类型 采集质量 模板 渲染依据 待复核区域 静态证据 动态证据 渲染增益 静态回退".split()
+    fields = "URL HTTP 响应状态 错误 类型 采集质量 正文加载中 模板 渲染依据 待复核区域 静态证据 动态证据 渲染增益 静态回退".split()
     times = "下载毫秒 解析毫秒 渲染毫秒 采集毫秒".split()
     if action != "quality":
         fields += times + "字节 渲染 复用提取 复用原文 恢复阶段 内容变化".split()

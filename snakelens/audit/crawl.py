@@ -4,7 +4,7 @@ from urllib.robotparser import RobotFileParser
 import urllib3, certifi
 from lxml import etree
 from bs4 import UnicodeDammit
-from snakelens.audit.analysis import extract
+from snakelens.audit.analysis import BUSY_CONTENT, extract
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from snakelens.audit.render_pool import RenderPool
@@ -171,17 +171,18 @@ class Client:
         if delay > 120:
             raise ValueError("站点规定的抓取间隔超过 120 秒，已跳过")
         with self.budgets[origin].slot() as status:
-            with self.gates[origin]:
-                while True:
+            while True:
+                with self.gates[origin]:
                     now = time.monotonic()
                     ready = max(self.last[origin] + delay, self.cooldown[origin])
                     if ready <= now:
+                        self.last[origin] = now
                         break
                     if ready - now > 120:
                         from snakelens.audit.pacing import OriginPaused
                         raise OriginPaused("站点限流，请稍后重试")
-                    time.sleep(ready - now)
-                self.last[origin] = time.monotonic()
+                # Let in-flight responses publish Retry-After before we wake.
+                time.sleep(ready - now)
             ip = str(next((i for i in ips if i.version == 4), ips[0]))
             pool, shared = self.pool_for(u, ip)
             with nullcontext() if shared else pool:
@@ -329,13 +330,21 @@ class Client:
                 except RenderTimeout:
                     pass
             page.wait_for_timeout(c["等待毫秒"])
+            # A matching heading or container may still be a loading shell.
+            remaining = min(2500, int((deadline - time.monotonic()) * 1000))
+            if remaining > 0 and page.locator(BUSY_CONTENT).count():
+                from playwright.sync_api import TimeoutError as RenderTimeout
+                try:
+                    page.locator(BUSY_CONTENT).first.wait_for(state="detached", timeout=remaining)
+                except RenderTimeout:
+                    pass  # Extraction records unresolved busy regions for review.
             return page.content()
 
         return self.browsers.render(capture, c)
 
 
 def extraction_key(config,manual):
-    payload = ["dom-4",config["分类"],config["区域"],manual]
+    payload = ["dom-5",config["分类"],config["区域"],manual]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -461,6 +470,8 @@ def prepare(final, raw, c, manual):
     wait_content = False
     static_ready = False
     if mode == "自动" and not (rule.get("等待CSS") or c["等待CSS"]):
+        if initial["正文加载中"]:
+            return initial, mode, "main,article,[role=main],#main,.entry-content", True, data["抓取策略"] + " · 正文加载中"
         from snakelens.audit.analysis import AREAS
         important = {"产品": ("短描述", "长描述"), "产品分类": ("卡片",),
                      "产品列表": ("卡片",), "博客": ("导言",)}.get(kind, ())
