@@ -81,3 +81,18 @@ class Pipeline(unittest.TestCase):
                 client.asset(self.url, "script")
                 client.asset(self.url, "xhr")
             self.assertEqual(get.call_count, 3)
+
+    def test_boilerplate(self):
+        from snakelens.audit.analysis import extract
+        from snakelens.audit.boilerplate import separate
+        html = '<main><p>Unique copy</p><ul class="menu"><li><a href="/help">Support</a></li></ul></main>'
+        pages = {}
+        for i in range(5):
+            url = self.url+str(i)
+            pages[url] = dict(extract(url, html, DEFAULT, {}), 最终地址=url)
+        separate(pages)
+        for p in pages.values():
+            self.assertIn("Support", p["区域"]["正文"])
+            self.assertNotIn("Support", p["净正文"])
+            self.assertIn("Unique copy", p["净正文"])
+            self.assertTrue(p["链接"])

@@ -317,6 +317,8 @@ def extract(url, html, c, manual):
             answered=sum(bool(txt(t.select_one(".answer,.accordion-body,[itemprop=text],p"))) for t in nodes)
             a["回答完整度"]=f"{answered}/{len(nodes)}"
     # Keep the original block context for evidence; never sum blocks into body frequency.
+    from snakelens.audit.boilerplate import candidate
+    candidates = []
     blocks = []
     for el in main.select("h1,h2,h3,h4,h5,h6,p,li,td,th,dt,dd,figcaption,summary"):
         if el.find(
@@ -340,6 +342,9 @@ def extract(url, html, c, manual):
             continue
         value = txt(el)
         if value:
+            path = candidate(el, value, main)
+            if path:
+                candidates.append((len(blocks), path))
             blocks.append(dict(元素=el.name, 原文=value, 序号=len(blocks) + 1))
     a["正文"] = a.get("正文", a.pop("全文",txt(main)))
     if kind == "产品":
@@ -460,6 +465,7 @@ def extract(url, html, c, manual):
         类型=kind,
         产品链接=product_links,
         结构=main.name + "." + ".".join(x for x in main.get("class", []) if not re.search(r"\d", x)),
+        模板候选=candidates if "正文" not in custom else [],
         段落=blocks if "正文" not in custom else [],
         依据=why,
         置信度=confidence,

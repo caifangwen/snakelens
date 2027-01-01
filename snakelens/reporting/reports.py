@@ -171,7 +171,7 @@ def _build(db, reparse, progress, query):
                 signature = hashlib.sha256(
                     dump(
                         [
-                            "extract-17", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
+                            "extract-18", c.get("行业词典"), c.get("关键词类型"), c.get("纳入模板"),
                             p.get("哈希") or p["版本"],
                             p["最终地址"],
                             settings,
@@ -243,18 +243,20 @@ def _build(db, reparse, progress, query):
                 **{
                     k: v
                     for k, v in p.items()
-                    if k not in ("区域", "链接", "段落", "URL")
+                    if k not in ("区域", "链接", "段落", "URL", "模板候选","提取字段","静态决策","策略签名")
                 },
             )
         )
     db.cache_write(writes)
     from snakelens.keywords import groups as keyword_groups
+    from snakelens.audit.boilerplate import separate
+    separate(valid)
     context = keyword_groups.apply(r,c,pages,rows,rivals,progress)
     for idx, row in enumerate(rows):
         if idx % 25 == 0:
             progress(dict(stage="关键词检测", keywords=idx, total_keywords=len(rows)))
         r["关键词分布"].append(
-            precomputed.get(id(row)) or match(row, valid.get(row["URL"]), c)
+            (None if "净正文" in valid.get(row["URL"], {}) else precomputed.get(id(row))) or match(row, valid.get(row["URL"]), c)
         )
     precomputed.clear()
     progress(dict(stage="跨页分析", keywords=len(rows), pages=len(pages)))
