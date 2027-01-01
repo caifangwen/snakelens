@@ -118,3 +118,34 @@ class Pipeline(unittest.TestCase):
         with patch.object(Client, "fetch", return_value=(self.url,200,{},self.html.encode())):
             self.crawl([])
         self.assertEqual(self.db.sql("select state from queue"), [("完成",)])
+
+    def test_render_loss_and_absent_heading(self):
+        raw = "<main><p>" + "Article paragraph. "*45 + "</p></main>"
+        dom = "<main><p>Partial</p></main>"
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},raw.encode())), \
+             patch.object(Client, "render", return_value=dom):
+            self.crawl([self.url], 模式="动态")
+        p = self.db.latest()[self.url]
+        self.assertEqual(p["待复核区域"], ["正文"])
+        self.assertEqual(p["内容差异"][0]["阶段"], "渲染")
+        self.assertEqual(p["最终提取长度"]["正文"], 7)
+        self.assertEqual(p["采集质量"], "待复核")
+
+    def test_extraction_loss_and_custom_body(self):
+        raw = "<main><section hidden>" + "Details "*80 + "</section><p>Short</p></main>"
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},raw.encode())):
+            self.crawl([self.url])
+            p = self.db.latest()[self.url]
+            self.assertEqual(p["内容差异"][0]["阶段"], "提取")
+            self.crawl([self.url], 区域={p["类型"]:{"正文":"main p"}})
+            self.assertFalse(self.db.latest()[self.url]["内容差异"])
+
+    def test_contact_table_not_counted_as_specs(self):
+        raw = ('<body class="single-product"><main><form><table><tr><td>' +
+               'Contact '*60 + '<input></td></tr></table></form>'
+               '<table><tr><td>Material</td><td>Metal</td></tr></table></main></body>')
+        with patch.object(Client, "fetch", return_value=(self.url,200,{},raw.encode())):
+            self.crawl([self.url])
+        p = self.db.latest()[self.url]
+        self.assertEqual(p["清理前长度"]["规格"], len("Material Metal"))
+        self.assertFalse(p["内容差异"])
