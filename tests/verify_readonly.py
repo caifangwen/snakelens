@@ -35,6 +35,7 @@ async def main():
                 assert len(names) > 40 and not names.intersection(
                     "crawl_page crawl_website import_keywords map_keywords create_project export_report create_optimization_tasks pause_job resume_job cancel_job".split()
                 )
+                assert {"get_page_current", "get_series_keywords", "get_page_context"} <= names
                 for tool in tools:
                     options = {"job_id": job, "split_date": "2026-10-01", "url": u}
                     args = {k: options[k] for k in tool.inputSchema.get("required", [])}

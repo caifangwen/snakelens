@@ -119,6 +119,16 @@ def server(read_only=False):
                 ),
             )
 
+        def page_query(
+            url: str,
+            project: str = "default",
+            limit: int = 25,
+            offset: int = 0,
+            fields: list[str] | None = None,
+            page_type: str = "",
+        ) -> Result:
+            return get(project, url, limit, offset, fields, page_type)
+
         def snapshots(
             url: str,
             project: str = "default",
@@ -218,6 +228,9 @@ def server(read_only=False):
         if cmd.startswith("jobs") and cmd != "jobs list":
             return job
         return {
+            "keywords series": page_query,
+            "page current": page_query,
+            "page context": page_query,
             "compare sites": sites,
             "history compare": snapshots,
             "gsc compare": periods,
@@ -230,7 +243,7 @@ def server(read_only=False):
     for name, cmd in TOOLS.items():
         fn = factory(cmd)
         if read_only and (
-            fn.__name__ not in ("get", "snapshots", "periods", "job")
+            fn.__name__ not in ("get", "page_query", "snapshots", "periods", "job")
             or cmd in ("jobs cancel", "jobs pause", "jobs resume")
         ):
             continue
@@ -238,6 +251,7 @@ def server(read_only=False):
             "sites": "跨项目统一评分，confirm 保存手动配对。",
             "snapshots": "指定同一 URL 两个递增版本 ID，默认最近两版。",
             "periods": "按导入日期比较前后两个窗口。split_date 使用 YYYY-MM-DD，属于后期。",
+            "page_query": "必填 url。按页面查询本地快照，最多100行。",
             "get": "读取现有记录，最多100行。",
             "job": "需任务 ID。",
             "tasks": "将指定 URL 的已检测技术问题、缺失词和缺口追加为任务。",
