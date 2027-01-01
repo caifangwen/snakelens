@@ -32,6 +32,8 @@
 - get_crawl_templates → crawl templates
 - crawl_page → crawl page
 - crawl_website → crawl website
+- get_page_current → page current
+- get_series_keywords → keywords series
 - get_page_context → page context
 - list_urls → page list
 - get_crawl_result → page list

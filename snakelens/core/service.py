@@ -201,6 +201,31 @@ def execute(cmd, q, log=lambda s: None, control=lambda: True, gui=False):
             from snakelens.audit.crawl_metrics import ACTIONS, summarize
             if base == "crawl" and action in ACTIONS:
                 return paginate(r, summarize(db, action, set(urls), q), q)
+            if cmd == "keywords series":
+                from snakelens.keywords.series import indexed
+                if len(urls) != 1:
+                    raise ValueError("请指定一个产品或分类页 --url")
+                return paginate(r,indexed(db,urls[0]),q)
+            if cmd in ("page current", "page recheck"):
+                from snakelens.storage.current import sync, details
+                if len(urls) != 1:
+                    raise ValueError("请指定一个 --url")
+                url = urls[0]
+                sync(db)
+                before = details(db,url)
+                refresh = cmd == "page recheck" and not q.cache_only
+                if refresh:
+                    opts = dict(c, 允许本机=False, 超时=q.timeout,
+                                模式={"auto":"自动","static":"静态","dynamic":"动态"}[q.render])
+                    run(db,[url],opts,log,control,single=True)
+                    if not control():
+                        return r.fail(7,"已取消")
+                after = details(db,url)
+                if refresh and (not after or before and before["版本"] == after["版本"]):
+                    return r.fail(3,"站点限流，未提交新版本")
+                if refresh and after.get("错误"):
+                    r.fail(3,after["错误"])
+                return paginate(r,[after] if after else [],q)
             if cmd == "page context" and not q.url:
                 raise ValueError("需要 --url")
             if action == "import":
