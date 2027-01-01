@@ -6,7 +6,7 @@ from html import escape
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtWidgets import *
 from snakelens.audit.profiles import compact_columns
-from snakelens.ui import workbench
+from snakelens.ui import workbench, tool_icons
 from snakelens.core.service import path, projects
 
 MODES = (
@@ -100,10 +100,11 @@ def setup_home(w, body):
         ("备份", lambda: open_selected(w, "备份")),
         ("项目设置", lambda: open_selected(w, "设置")),
         ("跨站对比", lambda: open_selected(w, "对比")),
-        ("＋ 新建项目", w.new),
+        ("新建项目", w.new),
     ]:
         b = button(label, fn)
-        if label.startswith("＋"):
+        if label == "新建项目":
+            tool_icons.decorate(b)
             b.setObjectName("start")
         head.addWidget(b)
     w.home_note = QLabel()
@@ -207,7 +208,7 @@ def first_screen(w, name):
             t.setItem(i, j, QTableWidgetItem("" if v is None else str(v)))
     w.table.hide()
     t.show()
-    w.metrics.setText(
+    w.metrics.show_notice(
         f"{name}    ·    上次审计预览 {len(rows)} 页    ·    正在后台更新全部检测结果"
     )
     w.guide.hide()
@@ -319,9 +320,11 @@ def plan(w, mode=MODES[0], only=None):
 
 def setup_bar(w, bar, layout):
     w.home_button = button("项目首页", lambda: home(w))
+    tool_icons.decorate(w.home_button)
     bar.addWidget(w.home_button)
-    w.audit_button = button("▶ 启动审计", lambda: plan(w))
+    w.audit_button = button("启动审计", lambda: plan(w))
     w.audit_button.setObjectName("start")
+    tool_icons.decorate(w.audit_button)
     bar.addWidget(w.audit_button)
     menu = QMenu(w)
     for mode in MODES:
@@ -329,11 +332,9 @@ def setup_bar(w, bar, layout):
     w.scope_button = QPushButton("范围")
     w.scope_button.setMenu(menu)
     bar.addWidget(w.scope_button)
-    w.metrics = QLabel()
-    w.metrics.setStyleSheet(
-        "font-weight:600;padding:6px 14px;border-bottom:1px solid #a4aab4"
-    )
-    layout.addWidget(w.metrics)
+    from snakelens.ui.metrics import Metrics
+    w.metrics = Metrics(lambda target: filter_issue(w, target))
+    w.statusBar().addPermanentWidget(w.metrics)
     w.problem = ""
     w.last_row = {}
     w.started = 0
@@ -456,6 +457,10 @@ def matches(r, label):
 def filter_issue(w, label):
     if not label or w.busy:
         return
+    from snakelens.ui.action_center import REPORTS
+    if label in REPORTS:
+        w.load(label)
+        return
     if label in w.data and label not in CHECKS:
         workbench.choose(w, label)
         return
@@ -475,9 +480,10 @@ def filter_issue(w, label):
 def refresh(w):
     rows = w.data.get("最新页面布局", w.data.get("页面布局", []))
     n, kw, done, cov, avg, stamp, todo = summary(rows)
-    w.metrics.setText(
-        f"全站    URL  {n:,}        已检测  {done:,}        关键词  {kw:,}        覆盖率  {cov or '—'}        SEO 均分  {avg or '—'}        待优化  {todo:,}"
-    )
+    if "实测概览" in w.data and not w.data.get("页面清单"):
+        w.metrics.show_notice("历史实测项目 · 请查看实测概览，抓取新快照后显示当前指标")
+    else:
+        w.metrics.refresh((n, done, kw, cov, avg, todo, len(w.data.get("我的待办", []))))
     w.stats.clear()
 
     def item(name, val="", key=None):
@@ -496,6 +502,10 @@ def refresh(w):
     item("已检测", f"{done/n:.1%}" if n else "—", "已检测")
     item("关键词覆盖率", cov or "—", "覆盖率")
     item("平均评分", avg or "—", "审计评分")
+    item("优化工作台")
+    item("我的待办", len(w.data.get("我的待办", [])), "我的待办")
+    item("快照变化", "最近两版", "快照变化")
+    item("搜索机会", "按查询汇总", "搜索机会")
     item("优先级 · 按页")
     for k in ("P0", "P1", "P2", *CHECKS):
         item(k, sum(bool(matches(r, k)) for r in rows), k)
@@ -703,6 +713,15 @@ def guide(w):
             w.filter_archive()
 
         actions = [("清除筛选", clear)]
+    elif name == "我的待办":
+        state, info = "暂无待办", "从优化机会、快照变化或搜索机会中选中记录，右键转为任务。"
+        actions = [("快照变化", lambda: w.load("快照变化")), ("搜索机会", lambda: w.load("搜索机会"))]
+    elif name == "搜索机会":
+        state = "没有符合条件的查询" if data.get("GSC") else "暂无搜索数据"
+        info = "使用当前资源或导入表。曝光至少 100 次，且排名 4–15 或点击率低于 2%。"
+    elif name == "快照变化":
+        state = "暂无变化" if pages else "暂无快照"
+        info = "对比各页面最近两次采集。没有新快照时，请先抓取页面。"
     elif name in ("词组明细","词组分布"):
         state,info="缺少数据","请先添加词组，核对页面类型、URL 范围和启用状态。逐页规划优先。"
         actions=[("批量词组",w.edit_groups)]

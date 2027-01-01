@@ -134,14 +134,24 @@ def apply_change(rows, ids, status, report):
             continue
         u = t["URL"]
         p = next((x for x in report["页面清单"] if x["URL"] == u), None)
+        # Search queries may be imported before the first crawl. Only explicit
+        # human confirmation can close them after a successful first capture.
+        first_capture = (
+            status == "人工确认" and not t.get("初始版本")
+            and t.get("证据", {}).get("报表") == "搜索机会"
+        )
         if (
             not p
             or p.get("错误")
-            or not t.get("初始版本")
-            or p["版本"] <= t["初始版本"]
+            or (not first_capture and (not t.get("初始版本") or p["版本"] <= t["初始版本"]))
         ):
             raise ValueError("需要创建任务后成功重新抓取同一 URL")
-        if t.get("来源") == "AI":
+        if t.get("证据", {}).get("报表") == "搜索机会":
+            if status != "人工确认":
+                raise ValueError("搜索机会需要人工确认")
+            evidence = [dict(人工确认=True, 问题=t["问题"])]
+            passed = True
+        elif t.get("来源") == "AI":
             if status != "人工确认":
                 raise ValueError("内容建议需要人工确认")
             evidence = [dict(人工确认=True, 建议=t["建议"])]

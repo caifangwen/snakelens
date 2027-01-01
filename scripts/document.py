@@ -25,6 +25,8 @@ write(
 - --async 在独立进程运行，jobs status/result/pause/resume/cancel --job-id 配合同一项目。暂停取消在抓取页之间生效，其他计算阶段可能继续到完成。--async 的结果存于 jobs result。进度包含最近 30 条日志、阶段和处理量。jobs retry --job-id 可重试失败、部分成功或已取消任务。全站任务重试将重新发起抓取。
 - 退出码 0 成功，1 执行失败或严重性门槛，2 参数错误，3 抓取失败，4 项目缺失，5 缓存不可用，6 部分成功，7 取消，8 文件或数据库错误，9 模型不可用，10 授权或权限错误。部分网络或库异常可能落入通用错误。内容问题本身不导致失败。
 ## 抓取、模型和 AI
+- crawl diagnose / quality / stats / templates / benchmark 仅读取项目内每个 URL 的最新快照，可按 --url、--prefix、--page-type 筛选。benchmark 汇总阶段耗时 P50/P95（包含排队），不触发网络请求。跨批次记录不代表同一轮吞吐。旧快照缺失字段不参与分位数。
+- crawl resume 继续等待队列，使用原抓取参数以复用下载和渲染检查点。提取规则变化将重新处理。批量自动模式按模板抽样，显式等待规则优先。
 - crawl page / website / sitemap / resume 可指定 --concurrency 1 至 8。每个站点独立限速，动态浏览器同时最多两个。暂停与停止在当前批次结束后生效。
 - models list 查看状态。models install --model-id multilingual 或 english 会下载、校验并试运行，然后对当前数据目录所有项目生效。models select --model-id custom 可使用自备模型。models disable 停用，保留文件。
 - semantic analyze --url https://example.com/ --keywords "documentation" 仅用已有快照。输出语义分与证据片段，词频单独列出。
@@ -37,6 +39,9 @@ write(
 ## 分析和复检
 - history changes 比较每个 URL 最近两次采集，列出首次采集、抓取失败或恢复、索引指令、HTTP、最终地址、Canonical、Title、H1 和正文词数减半。各页时间可能不同，未抓到不代表已删除。
 - gsc opportunities 按 URL 与查询汇总当前资源全部记录，未指定资源时使用导入表。曝光至少 100 且排名 4–15 或 CTR 低于 2% 时列出建议。双信号优先，组内按曝光降序。导入前请避免重复或重叠的统计区间。
+- page current --url URL 返回最近快照指标、入链页面、重复项和字段变化。旧工程首次查询会创建本地索引。
+- page recheck --url URL --render static 独立复检一页，保留全站队列。--cache-only 仅读取本地结果。输出是页面字段和索引变化，全站评分、主题与搜索报告另用 audit website --cache-only。
+- keywords series --url URL 从已抓取的分类页或产品页推荐系列词，使用快照中的类型和语言。候选不会自动写入映射。
 - page context --url URL 汇总本地页面、评分、搜索表现、问题、机会、关键词、历史及入站内链。按数据类别区分，使用 --offset 翻页。
 - 优化机会按复核顺序排列。先核实禁止索引、空正文和缺标题，再看曝光至少 100 且排名 4–15 的机会，组内按曝光降序。缺失数据保留未知。
 - history compare 的当前规则.问题列出新增问题和已消失问题。
@@ -70,7 +75,7 @@ write(
     "MCP_TOOLS.md",
     """# 本地 stdio
 启动 snakelens-mcp.exe --transport stdio。--read-only 隐藏写工具。无 HTTP 端口。examples/mcp.json 展示 mcpServers 结构，供 Claude Desktop 或 Cursor 的本地配置参考。Codex 用 examples/codex.toml。Claude Code 可尝试 claude mcp add --transport stdio snakelens -- "D:\\Tools\\SnakeLens\\snakelens-mcp.exe"。先改为实际绝对路径，合并已有配置。客户端版本未逐一联调，实际验证对象为官方 Python SDK。
-查询工具使用 project、url、limit、offset、fields，默认 25 行，上限 100，读取快照。抓取工具使用 url、project、max_pages（最多 50），静态访问，返回 job_id。concurrency 最多 4。list_local_models 只读模型状态，安装和调用外部 AI 不经 MCP。任务工具用 job_id、project。关键词工具接收字符串数组 keywords 和 url，追加映射，不能读取本地路径。报告使用自动文件名。compare_pages 与 compare_snapshots 按 before 和 after 版本号比较同一 URL，省略则取最近两个版本。compare_gsc_periods 按 split_date 和 days 对比已有搜索数据，不会联网。create_optimization_tasks 按 URL 追加任务。generate_recommendations 返回规则机会。语义工具缺模型返回 9。Schema 校验仅检查 JSON-LD 基本结构。工具输出 Result，审计结果的 issues_pagination 单独统计问题数，按相同 offset 和 limit 翻页，直到 data 与 issues 均读完。错误看 errors 或 MCP isError。
+查询工具使用 project、url、limit、offset、fields，默认 25 行，上限 100，读取快照。抓取工具使用 url、project、max_pages（最多 50），默认静态访问，可传 render=static、auto 或 dynamic，返回 job_id。get_crawl_benchmark、get_crawl_diagnose、get_crawl_quality、get_crawl_stats、get_crawl_templates 仅读取最新快照。concurrency 最多 4。list_local_models 只读模型状态，安装和调用外部 AI 不经 MCP。任务工具用 job_id、project。关键词工具接收字符串数组 keywords 和 url，追加映射，不能读取本地路径。报告使用自动文件名。compare_pages 与 compare_snapshots 按 before 和 after 版本号比较同一 URL，省略则取最近两个版本。compare_gsc_periods 按 split_date 和 days 对比已有搜索数据，不会联网。create_optimization_tasks 按 URL 追加任务。generate_recommendations 返回规则机会。语义工具缺模型返回 9。Schema 校验仅检查 JSON-LD 基本结构。工具输出 Result，审计结果的 issues_pagination 单独统计问题数，按相同 offset 和 limit 翻页，直到 data 与 issues 均读完。错误看 errors 或 MCP isError。
 资源 seo://projects 和 seo://projects/{project_id}，后者可追加 /urls、/keywords、/issues、/tasks、/reports（历史记录）。资源只取首页，分页请使用工具。list_urls 的 page_id 可用于 seo://pages/{page_id}/audit、/content、/keywords，ID 定位 URL，结果基于最新快照。seo://jobs/{job_id} 返回状态。
 ## 工具与服务
 """
